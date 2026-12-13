@@ -1,0 +1,13 @@
+{
+  // The shared-components fixture for test/components.mjs (see there for how to run it).
+  "name": "handpress-components-test",
+  "main": "../../../src/worker.js",
+  "compatibility_date": "2026-09-01",
+  "assets": { "directory": "./site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "vars": {
+    "GITHUB_REPO": "you/your-site",
+    "GITHUB_BRANCH": "main",
+    "GOOGLE_CLIENT_ID": "",
+    "EDITOR": { "pages": ["index.html", "about.html"], "uploadDir": "uploads" }
+  }
+}

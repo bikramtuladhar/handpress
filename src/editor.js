@@ -51,11 +51,11 @@
   var AI_HOOKS = HOOKS.ai || {};
 
   var src = null, srcSha = null;              // this page's source DOM + the sha it came from
-  var maxKey = { '': 0, g: 0 };
-  var dirtyUnits = new Set();                 // text keys typed into since the last sync
+  var maxKey = { '': 0, g: 0 };              // highest key number per prefix: '', 'g', or a component's 'name.'
+  var dirtyUnits = new Map();                 // text key → the element typed into, since the last sync
   var data = {};                              // path → { obj, sha, prefix, open, templates }
   var editing = false, busy = false, syncTimer = 0;
-  var draft = readDraft();                    // { seq, pages: {page: [op]}, global: [op], data: {path: {obj, sha, prefix, n}},
+  var draft = readDraft();                    // { seq, pages: {page: [op]}, global: [op], comps: [op], data: {path: {obj, sha, prefix, n}},
                                               //   redo: [{op, page} | {data…}], hist: [{file, seq, before, sha, prefix}] (data undo) }
 
   var $ = function (s, c) { return (c || document).querySelector(s); };
@@ -76,8 +76,22 @@
     return el;
   }
   function keyOf(el) { return el.getAttribute('data-e'); }
-  function kindOf(k) { return k.replace(/^g/, '').charAt(0); }
+  // Shared components: an element with data-component="name" is one copy of a block that appears
+  // on many pages, or many times on one page. Keys inside it are "name.t3": every copy carries the
+  // same keys, and an edit to any copy is applied to all of them, on every page.
+  var COMP_KEY = /^([a-z][a-z0-9-]*)\.([tmi])(\d+)$/;
+  function compOf(k) { var m = k && COMP_KEY.exec(k); return m ? m[1] : null; }
+  function kindOf(k) { var m = COMP_KEY.exec(k); return m ? m[2] : k.replace(/^g/, '').charAt(0); }
   function byKey(d, k) { return d && k ? d.querySelector('[data-e="' + k + '"]') : null; }
+  function allByKey(d, k) { return d && k ? Array.prototype.slice.call(d.querySelectorAll('[data-e="' + k + '"]')) : []; }
+  // A copy's outer element may also be keyed as an item of a list in its page: that key is the page's.
+  function rootless(n) {
+    var c = n.cloneNode(true);
+    if (!compOf(c.getAttribute('data-e'))) c.removeAttribute('data-e');
+    $$('[aria-current]', c).forEach(function (a) { a.removeAttribute('aria-current'); });   // set per page by fixNav
+    return c.outerHTML;
+  }
+  function compsIn(d, name) { return d ? Array.prototype.slice.call(d.querySelectorAll('[data-component="' + name + '"]')) : []; }
   function srcEl(k) { return byKey(src, k); }
   function liveEl(k) { return byKey(document, k); }
   function parseHtml(text) { return new DOMParser().parseFromString(text, 'text/html'); }
@@ -106,8 +120,8 @@
 
   /* ------------------------------------------------------------- drafts */
   function readDraft() {
-    try { var d = JSON.parse(localStorage.getItem(DRAFT_KEY)); if (d && d.pages) { d.redo = d.redo || []; d.hist = d.hist || []; return d; } } catch (e) { /* none or unreadable */ }
-    return { seq: 0, pages: {}, global: [], data: {}, redo: [], hist: [] };
+    try { var d = JSON.parse(localStorage.getItem(DRAFT_KEY)); if (d && d.pages) { d.redo = d.redo || []; d.hist = d.hist || []; d.comps = d.comps || []; return d; } } catch (e) { /* none or unreadable */ }
+    return { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [] };
   }
   function writeDraft() {
     try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); }
@@ -139,11 +153,21 @@
       if (upload(v)) n.setAttribute(a, liveUrl(v));
     });
   }
-  function listFor(op) { return op.k && op.k.charAt(0) === 'g' ? draft.global : (draft.pages[PAGE] = draft.pages[PAGE] || []); }
-  function isGlobal(op) { return listFor(op) === draft.global; }
-  function opsFor(page) { return (draft.pages[page] || []).concat(draft.global).sort(function (a, b) { return a.seq - b.seq; }); }
+  function listFor(op, page) {
+    if (compOf(op.k)) return draft.comps;
+    if (op.k && op.k.charAt(0) === 'g') return draft.global;
+    page = page || PAGE;
+    return (draft.pages[page] = draft.pages[page] || []);
+  }
+  function isGlobal(op) { var l = listFor(op); return l === draft.global || l === draft.comps; }  // shared by every page
+  function opsFor(page) { return (draft.pages[page] || []).concat(draft.global, draft.comps).sort(function (a, b) { return a.seq - b.seq; }); }
+  function touchedComps() {
+    var seen = {};
+    draft.comps.forEach(function (op) { seen[compOf(op.k)] = true; });
+    return Object.keys(seen);
+  }
   function pending() {
-    var n = draft.global.length;
+    var n = draft.global.length + draft.comps.length;
     Object.keys(draft.pages).forEach(function (p) { n += draft.pages[p].length; });
     Object.keys(draft.data).forEach(function (p) { n += draft.data[p].n || 0; });
     return n;
@@ -160,6 +184,7 @@
   function record(op) {
     var list = listFor(op);
     op.seq = ++draft.seq;
+    if (list === draft.comps) op.page = PAGE;           // the page whose copy is the reference at Save
     var i = op.id ? list.findIndex(function (o) { return o.id === op.id; }) : -1;
     if (i >= 0) list.splice(i, 1);                     // text edits: only the latest version of a block is kept
     list.push(op);
@@ -169,8 +194,16 @@
   }
 
   // op.t: text | attr | link | img | after | in | replace | move | del | head | select. Returns false if its target is gone.
+  // An op on a shared component's key is applied to every copy of it in the document. The copies are
+  // found before any is changed, so an op that replaces its own target still reaches each copy once.
   function apply(op, S, L) {
-    var s = byKey(S, op.k), l = byKey(L, op.k);
+    if (!compOf(op.k)) return applyTo(op, S, L, byKey(S, op.k), byKey(L, op.k));
+    var ss = allByKey(S, op.k), ls = allByKey(L, op.k);
+    if (!ss.length) return false;
+    ss.forEach(function (s, i) { applyTo(op, S, L, s, ls[i] || null); });
+    return true;
+  }
+  function applyTo(op, S, L, s, l) {
     if (op.k && !s) return false;
     switch (op.t) {
       case 'text':
@@ -195,9 +228,9 @@
         });
         break;
       case 'img':                                      // every copy of the old picture in this section is replaced
-        [S, L].forEach(function (d, live) {
-          var n = byKey(d, op.k);
-          if (!n) return;
+        [[S, s], [L, l]].forEach(function (p, live) {
+          var d = p[0], n = p[1];
+          if (!d || !n) return;
           var url = live ? liveUrl(op.path) : op.path;
           var scope = n.closest('section, header, footer, main, figure') || d.body;
           $$('img', scope).forEach(function (im) {
@@ -234,7 +267,7 @@
         break;
       case 'del':
         s.remove();
-        if (l) l.remove();
+        if (l && l !== s) l.remove();
         break;
       case 'head': {
         var m = S.querySelector(op.sel);
@@ -286,8 +319,8 @@
   function anchorAt(el, i) { return anchors(el)[i]; }
   function noteKeys(root) {
     [root].concat($$('[data-e]', root)).forEach(function (n) {
-      var m = /^(g?)[tmi](\d+)$/.exec(n.getAttribute('data-e') || '');
-      if (m) maxKey[m[1]] = Math.max(maxKey[m[1]], +m[2]);
+      var m = /^(g?|[a-z][a-z0-9-]*\.)[tmi](\d+)$/.exec(n.getAttribute('data-e') || '');
+      if (m) maxKey[m[1]] = Math.max(maxKey[m[1]] || 0, +m[2]);
     });
   }
 
@@ -403,8 +436,8 @@
   // Copy typed text into ops, tidying what contenteditable leaves behind.
   function syncUnits() {
     clearTimeout(syncTimer);
-    dirtyUnits.forEach(function (k) {
-      var live = liveEl(k);
+    dirtyUnits.forEach(function (el, k) {
+      var live = el && el.isConnected ? el : liveEl(k);
       if (!live || !srcEl(k)) return;
       var t = live.cloneNode(true);
       $$('[style]:not([data-s])', t).forEach(function (n) { n.removeAttribute('style'); });
@@ -412,11 +445,14 @@
       $$('font, span:not([class]):not([id]):not([data-e]):not([lang]):not([data-s])', t).forEach(function (n) { n.replaceWith.apply(n, n.childNodes); });
       $$('.new-tab', t).forEach(function (n) { n.remove(); });
       commit({ t: 'text', id: 'text:' + k, k: k, html: t.innerHTML }, true);
+      if (compOf(k)) allByKey(document, k).forEach(function (n) {    // the other copies on this page follow
+        if (n !== live) { n.innerHTML = t.innerHTML; n.edReady = true; }
+      });
     });
     dirtyUnits.clear();
   }
   function markDirty(unit) {
-    dirtyUnits.add(keyOf(unit));
+    dirtyUnits.set(keyOf(unit), unit);
     clearTimeout(syncTimer);
     syncTimer = setTimeout(syncUnits, 700);
     if (!pending()) refreshBar('Unsaved edits');
@@ -748,16 +784,20 @@
     itemBar.style.left = Math.max(4, Math.min(r.right + scrollX, innerWidth + scrollX - 8) - itemBar.offsetWidth) + 'px';
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
     it.classList.add('ed-current');
+    var comp = it.closest('[data-component]');
+    if (comp && comp !== lastComp) refreshBar('Shared “' + comp.getAttribute('data-component') + '”: edits here change every copy, on every page.');
+    lastComp = comp;
   }
+  var lastComp = null;
   function siblings(it) { return Array.prototype.filter.call(it.parentElement.children, function (n) { return n.hasAttribute('data-e'); }); }
   function rekey(root, g) {
     [root].concat($$('[data-e]', root)).forEach(function (n) {
       var k = n.getAttribute('data-e');
-      if (k) n.setAttribute('data-e', g + kindOf(k) + (++maxKey[g]));
+      if (k) n.setAttribute('data-e', g + kindOf(k) + (maxKey[g] = (maxKey[g] || 0) + 1));
     });
     return root;
   }
-  function gOf(it) { return keyOf(it).charAt(0) === 'g' ? 'g' : ''; }
+  function gOf(it) { var c = compOf(keyOf(it)); return c ? c + '.' : keyOf(it).charAt(0) === 'g' ? 'g' : ''; }
   // New blocks after it, inside it (at the end) or instead of it: one op, one undo step.
   function insertAt(it, html, where) {
     syncUnits();
@@ -1218,7 +1258,8 @@
     refreshBar('Saving…');
     try {
       var files = [], names = [];
-      var pages = draft.global.length ? PAGES : editedPages();
+      var shared = touchedComps(), docs = [];
+      var pages = draft.global.length || shared.length ? PAGES.slice() : editedPages();
       for (var i = 0; i < pages.length; i++) {
         var p = pages[i], d, sha, before;
         if (p === PAGE) { d = src; sha = srcSha; before = null; }
@@ -1230,10 +1271,30 @@
           var lost = opsFor(p).filter(function (op) { return !apply(op, d, null) && !isGlobal(op); }).length; // shared-block keys a page lacks are fine
           if (lost) throw new Error(p + ' changed since you edited it (' + lost + ' edit' + (lost > 1 ? 's' : '') + ' no longer fit). Open it, check, and save again.');
         }
-        GLOBAL_BLOCKS.length && fixNav(d, p);
-        var out = serialize(d);
-        if (out !== before) { files.push({ path: p, sha: sha, content: out }); names.push(p); }
+        docs.push({ p: p, d: d, sha: sha, before: before });
       }
+      // Every copy of an edited component, on every page, becomes the same as the copy on the page it
+      // was last edited on: copies that had drifted apart (a hand edit, an older page) are mended too.
+      shared.forEach(function (name) {
+        var origin = draft.comps.filter(function (op) { return compOf(op.k) === name; }).pop().page;
+        var ref = docs.filter(function (x) { return x.p === origin && compsIn(x.d, name).length; })[0] ||
+          docs.filter(function (x) { return compsIn(x.d, name).length; })[0];
+        if (!ref) return;
+        var canon = rootless(compsIn(ref.d, name)[0]);
+        docs.forEach(function (x) {
+          compsIn(x.d, name).forEach(function (n) {
+            if (rootless(n) === canon) return;
+            var fresh = fragments(x.d, canon)[0];
+            if (n.hasAttribute('data-e')) fresh.setAttribute('data-e', n.getAttribute('data-e'));  // its key in this page stays
+            n.replaceWith(fresh);
+          });
+        });
+      });
+      docs.forEach(function (x) {
+        (GLOBAL_BLOCKS.length || shared.length) && fixNav(x.d, x.p);
+        var out = serialize(x.d);
+        if (out !== x.before) { files.push({ path: x.p, sha: x.sha, content: out }); names.push(x.p); }
+      });
       Object.keys(draft.data).forEach(function (p) {
         var k = draft.data[p];
         if (!k.n) return;
@@ -1256,7 +1317,7 @@
     }
   }
   function clearDraft() {
-    draft = { seq: 0, pages: {}, global: [], data: {}, redo: [], hist: [] };
+    draft = { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [] };
     ups = {};
     idb('readwrite', function (st) { st.clear(); }).catch(function () {});
     try {
@@ -1312,7 +1373,7 @@
       return location.reload();
     }
     r.op.seq = ++draft.seq;
-    (isGlobal(r.op) ? draft.global : (draft.pages[r.page] = draft.pages[r.page] || [])).push(r.op);
+    listFor(r.op, r.page).push(r.op);
     writeDraft();
     location.reload();
   }
@@ -1657,7 +1718,7 @@
   // Where the AI works when opened from the bar: an empty canvas, else the last editable block.
   function aiAnchor() {
     if (!src) return null;
-    var all = $$('[data-e]', src.body).filter(function (n) { return !/^g/.test(keyOf(n) || ''); });
+    var all = $$('[data-e]', src.body).filter(function (n) { var k = keyOf(n) || ''; return !/^g/.test(k) && !compOf(k); });
     return all[all.length - 1] || null;
   }
   function aiDefaultTarget() {
