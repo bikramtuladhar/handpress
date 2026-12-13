@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { signSession, readSession, isAdmin, isEditable, isUpload, checkFile, repoPath } from './src/lib.js';
-import { annotate } from './src/annotate.mjs';
+import { annotate, syncComponents } from './src/annotate.mjs';
 
 const cfg = {
   pages: ['index.html', 'about.html'],
@@ -66,6 +66,46 @@ assert.match(blank, /<main data-e-canvas="" data-e-list="" data-e="i\d+"><\/main
 assert.equal(annotate(blank), blank, 'canvas keying is idempotent');
 assert.match(annotate('<!doctype html><html><head></head><body><main></main></body></html>'),
   /<main data-e-canvas="" data-e-list="" data-e="i\d+"><\/main>/, 'an empty <main> becomes a canvas');
+
+// shared components: every copy, on any page or twice on one, gets the same keys
+const withComp = body => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+const navHtml = '<nav data-component="site-nav"><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></nav>';
+const pa = annotate(withComp(navHtml + '<main><h1>A</h1></main><footer data-component="site-footer"><p>© 2026</p></footer>'));
+const pb = annotate(withComp('<main><h1>B</h1><p>Intro</p></main>' + navHtml + navHtml));
+assert.equal(annotate(pa), pa, 'component keying is idempotent');
+assert.match(pa, /<li data-e="site-nav\.t1">/, 'keys inside a component carry its name');
+assert.match(pa, /<p data-e="site-footer\.t1">© 2026<\/p>/, 'numbering restarts in each component');
+const navKeys = html => [...html.matchAll(/<nav data-component="site-nav"[\s\S]*?<\/nav>/g)].map(m => m[0].match(/data-e="[^"]+"/g).join());
+assert.equal(new Set([...navKeys(pa), ...navKeys(pb)]).size, 1, 'every copy has the same keys');
+assert.match(pb, /<h1 data-e="t\d+">B<\/h1>/, 'page keys are unchanged around components');
+assert.throws(() => annotate(withComp('<div data-component="Bad Name"><p>x</p></div>')), /lowercase/);
+// a copy edited by hand keeps its keys, and new elements in it continue its numbering
+const grown = annotate(pa.replace('</ul>', '<li><a href="/live">Live</a></li></ul>'));
+assert.match(grown, /<li data-e="site-nav\.t\d+"><a href="\/live">Live<\/a><\/li>/);
+assert.equal(new Set(grown.match(/data-e="site-nav\.[^"]+"/g)).size, 3, 'no key is reused');
+
+// syncComponents: drift is found, and --sync makes every copy like the reference page
+const drifted = { 'a.html': grown, 'b.html': pb };
+const check = syncComponents(drifted);
+assert.deepEqual(check.drift, { 'site-nav': 2 }, 'both copies on b differ from a');
+assert.deepEqual(check.names, { 'site-nav': 3, 'site-footer': 1 });
+assert.deepEqual(check.files, {}, 'checking writes nothing');
+const fixed = syncComponents(drifted, { write: true, from: 'a.html' });
+assert.deepEqual(Object.keys(fixed.files), ['b.html']);
+assert.equal(navKeys(fixed.files['b.html']).filter(k => k === navKeys(grown)[0]).length, 2, 'both copies on b now match a');
+assert.equal(syncComponents({ 'a.html': grown, 'b.html': fixed.files['b.html'] }).drift['site-nav'], undefined, 'no drift left');
+assert.match(fixed.files['b.html'], /<h1 data-e="t\d+">B<\/h1>/, 'the rest of the page is untouched');
+// a copy that is an item of a list in its page keeps that page key
+const cardPage = k => withComp(`<main><div class="cards" data-e-list=""><article class="card" data-component="cta" data-e="${k}"><h2 data-e="cta.t1">${k}</h2></article><article class="card" data-e="i99"><h2 data-e="t98">x</h2></article></div></main>`);
+const cards = syncComponents({ 'a.html': cardPage('i1'), 'b.html': cardPage('i7') }, { write: true });
+assert.match(cards.files['b.html'], /data-component="cta" data-e="i7"><h2 data-e="cta\.t1">i1<\/h2>/, 'content synced, page key kept');
+
+// aria-current is per page: not drift, and kept on the page's own copy when syncing
+const navOn = (here, txt) => annotate(withComp(navHtml.replace(`href="${here}"`, `href="${here}" aria-current="page"`).replace('About<', txt + '<')));
+assert.deepEqual(syncComponents({ 'a.html': navOn('/', 'About'), 'b.html': navOn('/about', 'About') }).drift, {});
+const navSync = syncComponents({ 'a.html': navOn('/', 'About us'), 'b.html': navOn('/about', 'About') }, { write: true });
+assert.match(navSync.files['b.html'], /<a href="\/about" aria-current="page">About us<\/a>/);
+assert.doesNotMatch(navSync.files['b.html'], /href="\/" aria-current/);
 
 // SITE_DIR: site paths become repo paths
 for (const d of [undefined, '', '/']) assert.equal(repoPath(d, 'index.html'), 'index.html');

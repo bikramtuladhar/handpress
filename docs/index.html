@@ -91,6 +91,7 @@
       <tr><th>Video and audio</th><td>YouTube embeds get “Change video” (paste a link); audio players get “Change audio” (upload, replace or remove an mp3, m4a or ogg).</td></tr>
       <tr><th>Drop-downs</th><td>Click a <code>&lt;select&gt;</code> to edit its choices: the label visitors see and the value the form sends.</td></tr>
       <tr><th>Shared blocks</th><td>Edit the header or footer once; it is written to every page.</td></tr>
+      <tr><th>Components</th><td>Mark any repeated block <code>data-component="name"</code>: edit one copy and every copy, on every page, changes with it.</td></tr>
       <tr><th>Page settings</th><td>Title, meta description, the text shown when the page is shared, and every image on the page.</td></tr>
       <tr><th>Site data</th><td>A form over your JSON data file. Lists your script draws from it get handles on the page (move, duplicate, edit, remove, “+ Add”, “+ Add images”) and redraw as they change (<code>dataRegions</code>, <code>dataChanged</code>).</td></tr>
       <tr><th>Guide</th><td>Tips for each page with a “Show me” button (<code>guide</code>). It opens by itself the first time a page is edited.</td></tr>
@@ -223,6 +224,7 @@ wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed 
     <h2>Command line</h2>
     <table>
       <tr><td><code>handpress install &lt;dir&gt;</code></td><td>Copies <code>editor.js</code> and <code>admin.html</code> into your site. Re-run after upgrading the package.</td></tr>
+      <tr><td><code>handpress components "&lt;glob&gt;" [--sync] [--from page.html]</code></td><td>Lists each <code>data-component</code> and its copies; exits 1 when copies differ. <code>--sync</code> makes every copy like the first one in <code>--from</code>.</td></tr>
       <tr><td><code>handpress keys "&lt;glob&gt;" [--global "header, footer"]</code></td><td>Adds the editing keys. Idempotent: existing keys are kept, new elements get new ones. Skips <code>admin.html</code>.</td></tr>
     </table>
 
@@ -232,6 +234,7 @@ wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed 
       <tr><td><code>data-e="m12"</code></td><td>An image: replaceable, with its alt text.</td></tr>
       <tr><td><code>data-e="i12"</code></td><td>An item of a repeating list that is not itself text.</td></tr>
       <tr><td><code>data-e-list</code></td><td>A container whose children can be duplicated, moved and deleted.</td></tr>
+      <tr><td><code>data-component="name"</code></td><td>One copy of a shared component. Keys inside it are <code>name.t3</code>, the same in every copy, so an edit to one copy is applied to all.</td></tr>
       <tr><td><code>data-e="gt12"</code></td><td>The <code>g</code> prefix marks a key inside a global block, shared across pages.</td></tr>
     </table>
   </section>

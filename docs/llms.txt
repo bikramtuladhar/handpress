@@ -46,6 +46,10 @@ ADMIN_EMAILS. Sign-in needs a Google OAuth client with the site's origin as an a
 
 data-e="t12" text block · "m12" image · "i12" list item · data-e-list repeating container ·
 a "g" prefix (gt12) means the element is inside a global block shared by every page.
+A "name." prefix (site-nav.t3) means it is inside a component: an element marked data-component="name".
+Every copy of a component carries the same keys; an op on such a key is applied to every copy on every
+page, and Save makes all copies identical to the one on the page it was edited on.
+`handpress components "<glob>" [--sync] [--from page.html]` checks (exit 1) or mends copies that drifted.
 
 ## Design notes
 

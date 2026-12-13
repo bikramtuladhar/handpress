@@ -47,6 +47,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Images** | Click to replace (resized in the browser first) and edit the alt text. |
 | **Video and audio** | YouTube embeds take a new link; audio players take a new file (mp3, m4a, ogg). |
 | **Shared blocks** | Edit the header or footer once; it is written to every page. |
+| **Components** | Mark any block `data-component="name"` (a nav, a footer, a call-to-action, a card used twice on one page) and every copy, on every page, stays the same: edit, duplicate or remove inside one copy and all of them change, live and on Save. Plain HTML, no build: visitors get static markup. |
 | **Page settings** | Title, meta description, and the text shown when the page is shared. |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Tips for each page, with a *Show me* button; opens by itself the first time a page is edited. |
@@ -63,6 +64,7 @@ npm i -D handpress
 
 npx handpress install ./public                                  # editor.js + admin.html
 npx handpress keys "public/*.html" --global "header, footer"     # add the editing keys
+npx handpress components "public/*.html"                          # check shared components match (exit 1 if not)
 ```
 
 Then one line in your site's own JavaScript, so visitors never load the editor:
@@ -111,6 +113,30 @@ npx handpress install ./public_html --php     # api.php + Apache templates + sam
 
 [Step-by-step guide for cPanel hosting](https://bikramtuladhar.github.io/handpress/cpanel.html) ·
 [notes for other hosts](docs/other-hosts.md)
+
+## Components
+
+A block that appears more than once (the site's nav, its footer, a booking banner on five pages, a
+card shown twice on one page) is one component. Mark each copy with the same name, as plain HTML:
+
+```html
+<header data-component="site-header">…</header>
+<aside data-component="book-cta">…</aside>      <!-- on any page, any number of times -->
+```
+
+`handpress keys` gives every copy the same keys, named after the component (`site-header.t3`),
+numbered inside each copy. In the editor, hovering a copy says it is shared; an edit to any copy
+(text, links, images, style, duplicate, move, remove, AI) shows on every copy on the page at once,
+follows to every other page in the draft, and is written to every copy on Save. Copies that had
+drifted apart are mended to match the copy that was edited. A nav link's `aria-current` stays per
+page.
+
+Copies changed by hand drift. `npx handpress components "public/*.html"` lists each component
+and its copies and exits 1 when they differ (a CI check); `--sync --from public/index.html` makes
+every copy like the one in that page.
+
+Names are lowercase letters, digits and dashes. `globalBlocks` still works: it is the same idea
+for a header and footer found by selector, one per page.
 
 ## How it works
 

@@ -16,6 +16,7 @@
     "keys": "node scripts/cli.mjs keys \"example/site/index.html\" \"example/site/about.html\" --global \"header, footer\"",
     "example": "node scripts/cli.mjs install example/site && wrangler dev --config example/wrangler.jsonc",
     "test:browser": "node test/browser.mjs",
+    "test:components": "node test/components.mjs",
     "demo:build": "node scripts/build-demo.mjs",
     "demo:deploy": "node scripts/build-demo.mjs && wrangler deploy --config demo/wrangler.jsonc"
   },

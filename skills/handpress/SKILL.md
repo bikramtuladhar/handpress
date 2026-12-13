@@ -38,6 +38,11 @@ This writes `editor.js` and `admin.html` next to the site. Commit them.
 npx handpress keys "public/*.html" --global "header, footer"
 ```
 
+Better for anything repeated (header, nav, footer, a banner, a card used twice): mark each copy
+`data-component="name"` in the HTML before keying. Every copy gets the same keys, an edit to any
+copy changes all of them on every page, and `npx handpress components "public/*.html"` checks the
+copies still match (`--sync --from public/index.html` mends them).
+
 `--global` names the blocks repeated on every page (header, nav, footer). Their keys line up
 across pages, so editing one updates all of them.
 
