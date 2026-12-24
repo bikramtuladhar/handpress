@@ -3,8 +3,8 @@
  * Codex or opencode in it, each unmodified (tools.js). Served by relay.mjs on the owner's computer and
  * shown in a frame by the editor, which sends it the site's files and gets back the ones that changed.
  *
- * Signing in happens here, in the tool itself, and stays on this address's own disk in this browser.
- * The website around the frame cannot read it.
+ * Signing in happens here, in the tool itself, and stays on this address's own disk in this browser. "Continue with
+ * ChatGPT" is the exception: the helper keeps that one (chatgpt.mjs). The website around the frame can read neither.
  */
 import { createKernel, MemoryFs } from '/vm/web.mjs';
 import { agentMayChange } from '/lib.js';
@@ -126,7 +126,15 @@ const keep = () => vm ? vm.sync({ timeout: 5000 }).catch(() => false) : false;
 setInterval(keep, 4000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
 navigator.storage?.persist?.().catch(() => {});                // ask the browser not to clear it when space runs low
-const tools = makeTools({ conf, run, spawn: (...a) => vm.spawn(...a) });
+// The helper's part of "Continue with ChatGPT". This browser proves itself with a key it made: not OpenAI's, and of no use elsewhere.
+let mine = store('key'); if (!mine) store('key', mine = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, ''));
+async function helper(what) {
+  let r, j; try { r = await fetch('/chatgpt/' + what, { method: 'POST', headers: { 'x-handpress-key': mine } }); j = await r.json(); } catch { throw new Error('The helper on this computer does not answer. Start it again.'); }
+  if (!r.ok) throw Object.assign(new Error(j.error), { code: j.code });
+  return j;
+}
+const pretend = conf.test && !conf.test.accounts;
+const tools = makeTools({ conf, run, helper, spawn: (...a) => vm.spawn(...a) });
 let tool = tools[store('tool')] || null, picked = false;
 let talking = store('mode') === 'chat';                    // chat, or change the site
 const has = async t => !(await run('test', ['-x', `${t.bin}/${t.main}`])).exitCode;
@@ -152,7 +160,7 @@ async function use(id) {
     if (!(await has(tool))) await install();
     await tool.prepare?.();
     if (!result && !ctx.kept) tell('name', { name: tool.by });
-    conf.test || (await tool.signedIn()) ? await ready() : signIn();
+    pretend || (await tool.signedIn()) ? await ready() : signIn();
   } catch (e) { console.error(e); failed(e, () => use(id)); }
 }
 // The panel can take a request now.
@@ -215,32 +223,73 @@ chmod 755 ${t.main}`], { pty: false, user: 'root' });
 }
 
 /* ---------------------------------------------------------------- the owner's own sign-in, in the tool itself */
+const link = (href, words, cls = '') => h('a', { href, target: '_blank', rel: 'noopener', className: cls }, words);
+const USAGE = 'https://chatgpt.com/settings/usage';
 function signIn(note) {
   badge('');
-  const device = tool.signIn === 'device', go = h('button', { className: 'main', onclick: () => device ? withDevice() : ownScreen() }, device ? 'Sign in to Codex' : `Open ${tool.name}’s sign-in`);
-  show([note && h('p', { className: 'err', role: 'alert' }, note), h('p', {}, device ? 'Sign in once in this browser, with your own ChatGPT plan.' : `Sign in once in this browser, on ${tool.name}’s own screen: with your Claude subscription, a Console account or a cloud provider.`),
-    h('p', { className: 'acts' }, [go, device ? null : h('button', { onclick: otherWays }, 'API key and other ways')]), h('p', { className: 'note' }, 'Use only an account that is yours, and do not let others work through it.'), about(), picker()]);
-  // Codex shows a code to type on OpenAI's page, and waits there until that is done.
-  async function withDevice() {
-    go.disabled = true; go.textContent = 'Opening…';
-    try {
-      const p = await vm.spawn('codex', ['login', '--device-auth'], { pty: false, env: tool.vars });
-      let seen = '', heard = () => {}, off = false;
-      for (const o of [p.stdout, p.stderr]) o.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write(t) { seen = (seen + t).replace(/\x1b\[[0-9;]*m/g, ''); heard(); } })).catch(() => {});
-      const code = await Promise.race([new Promise(ok => { heard = () => { const m = /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/.exec(seen); if (m && /auth\.openai\.com\/codex\/device/.test(seen)) ok(m[0]); }; heard(); }), p.ended.then(() => null), new Promise(ok => setTimeout(ok, 30000, null))]);
-      if (!code) { p.kill('SIGTERM'); return signIn('Codex gave no sign-in code. ' + (seen.trim().split('\n').at(-1) || 'Check your connection and try again.').slice(0, 200)); }
-      const copy = h('button', { onclick: () => navigator.clipboard.writeText(code).then(() => { copy.textContent = 'Copied'; }, () => {}) }, 'Copy');
-      show([h('ol', {}, [h('li', {}, [h('a', { href: 'https://auth.openai.com/codex/device', target: '_blank', rel: 'noopener' }, 'Open OpenAI’s sign-in page'), ' and sign in to ChatGPT.']), h('li', {}, 'Type this code there:')]),
-        h('p', { className: 'acts code' }, [h('strong', {}, code), copy]), h('p', { role: 'status' }, 'Waiting for you to finish there…'),
-        h('p', { className: 'acts' }, [h('button', { onclick: () => { off = true; p.kill('SIGTERM'); signIn(); } }, 'Cancel')]),
-        h('p', { className: 'note' }, 'The code works for 15 minutes. Type it only on that page, and give it to nobody. If ChatGPT says device codes are off, turn them on in its security settings first.')]);
-      await p.ended;
-      if (off) return;
-      if (await tool.signedIn()) { await keep(); return ready('Signed in. This browser remembers it.'); }
-      signIn('Not signed in. ' + (seen.trim().split('\n').at(-1) || '').slice(0, 200));
-    } catch (e) { signIn(e.message); }
-  }
+  const top = note && h('p', { className: 'err', role: 'alert' }, note), own = h('p', { className: 'note' }, 'Use only an account that is yours, and do not let others work through it.');
+  if (tool.signIn !== 'chatgpt') return show([top, h('p', {}, `Sign in once in this browser, on ${tool.name}’s own screen: with your Claude subscription, a Console account or a cloud provider.`),
+    h('p', { className: 'acts' }, [h('button', { className: 'main', onclick: ownScreen }, `Open ${tool.name}’s sign-in`), h('button', { onclick: otherWays }, 'API key and other ways')]), own, about(), picker()]);
+  const s = tool.state || {};
+  show([top, s.noPlan && h('p', { role: 'status' }, 'You are signed in, but Handpress may not use your ChatGPT plan yet. Continue again and allow it.'),
+    h('h2', {}, 'Use your ChatGPT plan'), h('p', {}, 'Codex works with the usage included in your ChatGPT Plus or Pro plan. Handpress itself is free and charges nothing.'),
+    h('p', { className: 'acts' }, [h('button', { className: 'chatgpt', 'data-oai-siwc-button': '', onclick: () => withChatGPT() }, [h('img', { src: '/chatgpt.svg', alt: '', width: 21, height: 21 }), 'Continue with ChatGPT']), s.again && h('button', { onclick: () => withChatGPT(true) }, 'Use another account')]),
+    h('p', { className: 'note' }, 'OpenAI gives Handpress your account number, name and e-mail address (the name is not kept), and permission to use your plan for what you ask here. It cannot see your ChatGPT conversations. The sign-in is kept in one file on this computer (.handpress/chatgpt.json in your home folder) and sent to nobody but OpenAI. What you ask and the site’s files Codex reads go to OpenAI. Signing out deletes the sign-in; only your e-mail address stays in that file, to suggest the account next time.'),
+    own, h('p', { className: 'note' }, ['Or ', h('button', { className: 'link', onclick: withCodex }, 'use Codex’s own sign-in'), ', which Codex keeps in this browser.']), about(), picker()]);
 }
+/** OpenAI's page opens in a new tab and comes back to the helper; this waits until it did. */
+async function withChatGPT(other) {
+  try {
+    const { url } = await helper('start' + (other ? '?other' : '')); let off = false;
+    open(url, '_blank', 'noopener');
+    show([h('p', { role: 'status' }, 'Sign in on OpenAI’s page, in the tab that just opened. Then come back here.'),
+      h('p', { className: 'acts' }, [link(url, 'Open OpenAI’s page again', 'btn'), h('button', { onclick: () => { off = true; helper('cancel').catch(() => {}); signIn(); } }, 'Cancel')])]);
+    const mineNow = main.firstChild;
+    for (;;) {
+      await new Promise(ok => setTimeout(ok, 1000));
+      if (off || !mineNow.isConnected) return;
+      const s = await helper('status').catch(() => null); if (!s || off) continue;
+      if (s.waiting) continue;
+      tool.state = s;
+      if (!s.signedIn) return signIn(s.noPlan ? '' : s.error || 'Not signed in: that took too long. Try again.');
+      await tool.signedIn(); fresh(tool);
+      if (store('plan')) return ready('Signed in with ChatGPT.');
+      store('plan', '1');                                  // said once
+      return show([h('h2', {}, 'You’re using your ChatGPT plan'), h('p', {}, 'What you ask Codex here uses your ChatGPT plan. You can see and limit it in ChatGPT’s settings.'),
+        h('p', { className: 'acts' }, [h('button', { className: 'main', onclick: () => ready() }, 'Got it'), link(USAGE, 'Manage usage', 'btn')])]);
+    }
+  } catch (e) { signIn(e.message); }
+}
+// The models depend on who is signed in.
+function fresh(t) { t.models = t.lister = null; try { localStorage.removeItem('models:' + t.id); } catch { /* storage is off */ } }
+/** A tool that shows a code to type on its maker's page, and waits there until that is done. */
+async function withCode({ args, page, find, link: words, ok, back }) {
+  let off = false;
+  show([h('p', { role: 'status' }, `Asking ${tool.name} for a sign-in code…`)]);
+  try {
+    const p = await vm.spawn(tool.id, args, { pty: false, env: tool.vars });
+    let seen = '', heard = () => {};
+    for (const o of [p.stdout, p.stderr]) o.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write(t) { seen = (seen + t).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, ''); heard(); } })).catch(() => {});
+    const last = () => (seen.trim().split('\n').at(-1) || '').replace(/^[^\w]+/, '').slice(0, 200);
+    const got = await Promise.race([new Promise(ok => { heard = () => { const m = find(seen); if (m) ok(m); }; heard(); }), p.ended.then(() => null), new Promise(ok => setTimeout(ok, 90000, null))]);
+    if (!got) { p.kill('SIGTERM'); return back(`${tool.name} gave no sign-in code. ` + (last() || 'Check your connection and try again.')); }
+    const copy = h('button', { onclick: () => navigator.clipboard.writeText(got.code).then(() => { copy.textContent = 'Copied'; }, () => {}) }, 'Copy');
+    show([h('ol', {}, [h('li', {}, [link(got.url || page, words), ' and sign in.']), h('li', {}, got.url ? 'Check that it shows this code, and confirm:' : 'Type this code there:')]),
+      h('p', { className: 'acts code' }, [h('strong', {}, got.code), copy]), h('p', { role: 'status' }, 'Waiting for you to finish there…'),
+      h('p', { className: 'acts' }, [h('button', { onclick: () => { off = true; p.kill('SIGTERM'); back(); } }, 'Cancel')]),
+      h('p', { className: 'note' }, 'The code works for a few minutes. Use it only on that page, and give it to nobody.' + (tool.id === 'codex' ? ' If ChatGPT says device codes are off, turn them on in its security settings first.' : ''))]);
+    await p.ended;
+    if (off) return;
+    if (await ok(seen)) { await keep(); return await ready('Signed in. This browser remembers it.'); }
+    back('Not signed in. ' + last());
+  } catch (e) { if (!off) back(e.message); }
+}
+const withCodex = () => withCode({ args: ['login', '--device-auth'], page: 'https://auth.openai.com/codex/device', link: 'Open OpenAI’s sign-in page', back: signIn,
+  find: t => { const m = /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/.exec(t); return m && /auth\.openai\.com\/codex\/device/.test(t) && { code: m[0] }; }, ok: async () => { const ok = await tool.signedIn(); if (ok) fresh(tool); return ok; } });
+/** opencode's own account sign-in. Its free models need none. */
+const withOpencode = () => withCode({ args: tool.login, link: 'Open opencode’s sign-in page', back: n => compose(n, 'err'),
+  find: t => { const u = /Go to: (\S+)/.exec(t)?.[1], c = /Enter code: (\S+)\s/.exec(t)?.[1]; if (!u || !c) return null; const at = new URL(u); if (!conf.test && (at.protocol !== 'https:' || !/^([a-z0-9-]+\.)?opencode\.ai$/.test(at.hostname))) return null; return { url: at.href, code: c }; },
+  ok: async t => { if (!/Logged in as/.test(t)) return false; tool.rest(); fresh(tool); show([h('p', { role: 'status' }, 'Signed in. Starting opencode again with your account…')]); await tool.up(); return true; } });
 // Claude Code's own sign-in screen, in a terminal: whatever is typed there goes to Claude Code and to nothing else.
 async function ownScreen() {
   show([h('p', { role: 'status' }, `Opening ${tool.name}…`)]);
@@ -299,7 +348,20 @@ function otherWays() {
     h('div', { className: 'way' }, [nameRow, fkeyRow, h('button', { onclick: save(() => ({ CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_FOUNDRY_RESOURCE: name.value.trim(), ANTHROPIC_FOUNDRY_API_KEY: fkey.value.trim() })) }, 'Use Microsoft Foundry')]),
     h('div', { className: 'way' }, [h('label', {}, ['Google Cloud service account key file', file]), put])]);
 }
-async function signOut() { await tool.signOut(); await keep(); tool.models = tool.lister = null; try { localStorage.removeItem('models:' + tool.id); } catch { /* storage is off */ } signIn(); }
+async function signOut() {
+  const back = tool.signIn ? signIn : n => n ? compose(n, 'err') : compose('Signed out. opencode’s free models still work.');
+  show([h('p', { role: 'status' }, 'Signing out…')]);
+  try { const note = await tool.signOut(); await keep(); fresh(tool); if (tool.signIn === 'chatgpt') tool.state = await helper('status').catch(() => ({})); back(note); } catch (e) { compose(e.message, 'err'); }
+}
+/** Whose account the tool works with, under the box. */
+function account() {
+  const t = tool, el = h('div', { className: 'with' }), out = words => h('button', { className: 'link', onclick: signOut }, words);
+  if (pretend) return null;
+  if (t.signIn) el.append(...[t.onPlan && h('p', { className: 'plan' }, [h('span', {}, 'Using ChatGPT plan'), link(USAGE, 'Manage usage')]), h('p', { className: 'note' }, [t.onPlan && t.state?.email ? `Signed in as ${t.state.email}. ` : '', out(`Sign out of ${t.onPlan ? 'ChatGPT' : t.name}`)])].filter(Boolean));
+  else t.lister?.then(() => el.replaceChildren(...(t.account ? [h('p', { className: 'note' }, [`Signed in to opencode as ${t.account}. `, out('Sign out of opencode')])]
+    : [h('p', { className: 'acts' }, [h('button', { onclick: withOpencode }, 'Continue with opencode')]), h('p', { className: 'note' }, 'For the models of your opencode balance or Go plan. The free ones need no account.')])), () => {});
+  return el;
+}
 
 /* ---------------------------------------------------------------- asking */
 let here = null;
@@ -347,7 +409,7 @@ function where(at, about) {
   } else if (sel) out.push(`Selected element: ${sel.what}, data-e="${sel.key}".`);
   return out.join('\n');
 }
-function box(label, hint) {
+function box(label, hint, quiet) {
   const name = h('span'), note = h('p', { className: 'note' }), t = h('textarea', { rows: 5, value: draftText });
   t.addEventListener('input', () => { draftText = t.value; });
   const about = () => !!document.getElementById('about')?.checked;
@@ -367,7 +429,7 @@ function box(label, hint) {
   here = h('div', { className: 'where' });
   view = null;
   context();
-  return [h('div', { className: 'modes', role: 'group', 'aria-label': 'What to do' }, modes), h('label', {}, [name, t]), here, h('p', { className: 'acts' }, [h('button', { className: result ? '' : 'main', onclick: send }, `Send to ${tool.by}`), go]), note];
+  return [h('div', { className: 'modes', role: 'group', 'aria-label': 'What to do' }, modes), h('label', {}, [name, t]), here, h('p', { className: 'acts' }, [h('button', { className: result || quiet ? '' : 'main', onclick: send }, `Send to ${tool.by}`), go]), note];
 }
 /** The models the tool offers this account. The last list shows at once and is asked for again each time the page is loaded. */
 const modelOf = t => store('model:' + t.id) || (t.id === 'opencode' && store('model')) || '';
@@ -376,7 +438,7 @@ function models() {
   const draw = () => {
     if (!t.models?.length) return;
     const at = t.models.find(m => m.id === modelOf(t)) || t.models[0], about = h('p', { className: 'note' }, at.about || '');
-    el.replaceChildren(h('label', { className: 'tool' }, [t.caution ? 'Free model' : 'Model', h('select', { onchange: e => { store('model:' + t.id, e.target.value); about.textContent = t.models.find(m => m.id === e.target.value)?.about || ''; } }, t.models.map(m => h('option', { value: m.id, selected: m === at }, m.name)))]),
+    el.replaceChildren(h('label', { className: 'tool' }, [t.caution && !t.account ? 'Free model' : 'Model', h('select', { onchange: e => { store('model:' + t.id, e.target.value); about.textContent = t.models.find(m => m.id === e.target.value)?.about || ''; } }, t.models.map(m => h('option', { value: m.id, selected: m === at }, m.name)))]),
       t.caution ? h('p', { className: 'note' }, [t.caution + ' ', h('a', { href: t.terms, target: '_blank', rel: 'noopener' }, 'What each one keeps')]) : about);
   };
   if (!t.models && !t.caution) try { t.models = JSON.parse(store('models:' + t.id)); } catch { /* ask it */ }
@@ -417,9 +479,8 @@ function updates() {
 function compose(note, kind) {
   badge('');
   result = null;
-  show([heading(), updates(), thread(), note && h('p', { className: kind || '', role: 'status' }, note), box(chat ? 'What next?' : 'What should change?', chat ? 'e.g. Do the same on the Music page' : 'e.g. Add a page for the March tour and link it in the menu'),
-    h('div', { className: 'with' }, [picker(), models()]),
-    conf.test || !tool.signIn ? null : h('p', { className: 'note' }, [h('button', { className: 'link', onclick: signOut }, `Sign out of ${tool.name}`)])], compose);
+  show([heading(), updates(), thread(), note && h('p', { className: kind ? 'err' : '', role: 'status' }, note), kind === 'manage' && h('p', { className: 'acts' }, [link(USAGE, 'Manage usage', 'btn main')]), box(chat ? 'What next?' : 'What should change?', chat ? 'e.g. Do the same on the Music page' : 'e.g. Add a page for the March tour and link it in the menu', kind === 'manage'),
+    h('div', { className: 'with' }, [picker(), models()]), account()], compose);
   toLast();
 }
 
@@ -551,7 +612,7 @@ async function start(prompt, { about, task, talk, title } = {}) {
   if (!talk) badge('working');                            // the editor waits for a change, not for a chat
   const words = h('p', { className: 'said', 'aria-live': 'off' });
   const said = t => { t = t.trim(); if (!t) return; if (!talk) return step(t.replace(/\s+/g, ' ').slice(0, 160)); if (!words.isConnected) main.querySelector('.turn:last-child .ask')?.after(words); words.textContent = t; };
-  let answer = '', bad = '', had = null;
+  let answer = '', bad = '', had = null, manage = false;
   try {
     if (!again) { step('Getting the site’s files'); await fill(); }
     await settled();
@@ -568,7 +629,7 @@ async function start(prompt, { about, task, talk, title } = {}) {
       const recap = before.length && !chat.session ? 'Earlier in this conversation:\n' + before.slice(-12).map(t => `Owner: ${t.ask}\nYou: ${t.said.slice(0, 1500) || '(no answer)'}`).join('\n').slice(-12000) + '\n\nNow the owner asks:\n' : '';
       const out = await by.ask({ prompt: `${recap}${prompt}${task ? '\n\n' + task : ''}${how}${fresh}\n\n(${where(at, about)})`, rules: wanted + '\n' + rules(by), session: chat.session, model: (by.models?.some(m => m.id === modelOf(by)) || !by.models) ? modelOf(by) : '', talk, me, on });
       if (out.gone && chat.session && !me.stop) { chat.session = ''; continue; }
-      answer = out.answer || ''; bad = me.stop ? '' : out.bad || '';
+      answer = out.answer || ''; bad = me.stop ? '' : out.bad || ''; manage = !!out.manage;
       break;
     }
   } catch (e) { if (e !== 0) bad = e.message || String(e); }
@@ -583,10 +644,10 @@ async function start(prompt, { about, task, talk, title } = {}) {
   if (me.lost) return;
   await keep();
   if (me.stop || bad) {
-    if (by.signIn && /401|authenticat|log ?in|sign ?in|OAuth/i.test(bad) && !conf.test) return signIn(`${by.name} needs you to sign in again. It said: ${bad.slice(0, 200)}`);
+    if (by.signIn && !manage && /401|authenticat|log ?in|sign ?in|OAuth/i.test(bad) && !pretend) return signIn(`${by.name} needs you to sign in again. It said: ${bad.slice(0, 200)}`);
     draftText = prompt;
     if (again) done(result.answer, me.stop ? 'Stopped.' : bad, talk);
-    else { if (!talk) tell('clear'); compose(me.stop ? 'Stopped. Nothing changed.' : bad, me.stop ? '' : 'err'); }
+    else { if (!talk) tell('clear'); compose(me.stop ? 'Stopped. Nothing changed.' : bad, me.stop ? '' : manage ? 'manage' : 'err'); }
     return startPending();
   }
   draftText = '';

@@ -5,7 +5,8 @@
  * runs Claude Code, Codex or opencode in it, on the owner's own plan. A browser cannot open plain
  * network connections, so this server carries them, and only to the makers of these three and the cloud
  * providers that Claude Code can sign in with, port 443.
- * They are encrypted from the tool to its maker: nothing here can read them, and no login is stored here.
+ * They are encrypted from the tool to its maker: nothing here can read them. One sign-in is kept on this computer,
+ * and only if the owner chooses it: "Continue with ChatGPT" (chatgpt.mjs). All others stay in the tool, in the browser.
  *
  * It works on this computer only: it listens on the loopback address, which no other device can reach, turns
  * away anything that does not come from there, and has no option to change that. Only the site named on the
@@ -19,10 +20,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { chatgpt } from './chatgpt.mjs';
 
 export const PORT = 4117;
 const HOSTS = ['api.anthropic.com', 'claude.ai', 'claude.com', 'platform.claude.com', 'sso.claude.com', 'console.anthropic.com',      // Claude Code
-  'auth.openai.com', 'chatgpt.com',                                                                      // Codex
+  'auth.openai.com', 'chatgpt.com', 'api.openai.com',                                                    // Codex
   'opencode.ai'];                                                                                       // opencode
 // The cloud providers Claude Code can sign in with instead: Amazon Bedrock, Google Cloud and Microsoft Foundry.
 const CLOUDS = [/^(bedrock|bedrock-runtime|sts|oidc|portal\.sso)\.[a-z]{2}(-[a-z]+)+-\d\.amazonaws\.com$/, /^sts\.amazonaws\.com$/, /^bedrock-mantle\.[a-z]{2}(-[a-z]+)+-\d\.api\.aws$/,
@@ -45,11 +47,12 @@ async function lib([name, sum]) {                          // downloaded when fi
   return at;
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const TYPES = { '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 
 /** update: { about(), go() } when it runs by itself and can replace itself (service.mjs).
  *  allow: more addresses to connect to, for a company that has its own gateway for Claude Code.
- *  test: { api: 'http://name:port' } points the tools at a pretend API on this computer (test/agent.mjs only). */
+ *  test: { api: 'http://name:port' } points the tools at a pretend API on this computer (the tests only); with
+ *  { auth, file } it also stands in for OpenAI's sign-in, and { accounts: true } keeps the tools' own sign-ins. */
 export async function relay({ sites, port = PORT, test = null, update = null, allow = [], log = console.log }) {
   const origins = sites.map(s => new URL(/^https?:/.test(s) ? s : 'https://' + s).origin);
   const at = name => path.dirname(fileURLToPath(import.meta.resolve(name)));
@@ -61,7 +64,8 @@ export async function relay({ sites, port = PORT, test = null, update = null, al
   const allowed = to => to === api || (to.endsWith(':443') && (names.has(to.slice(0, -4)) || CLOUDS.some(c => c.test(to.slice(0, -4)))));
 
   const self = `127.0.0.1:${port}`, { version } = JSON.parse(fs.readFileSync(path.join(src, '../package.json'), 'utf8'));
-  const file = p => p === '/' ? path.join(here, 'panel.html') : /^\/(panel\.js|panel\.css|tools\.js)$/.test(p) ? path.join(here, p)
+  const plan = chatgpt({ port, log, ...(test?.auth ? { file: test.file, test: { auth: test.auth, api: test.api.replace(/\/\/[^:]+/, '//127.0.0.1') } } : {}) });
+  const file = p => p === '/' ? path.join(here, 'panel.html') : /^\/(panel\.js|panel\.css|tools\.js|chatgpt\.svg)$/.test(p) ? path.join(here, p)
     : p === '/lib.js' || p === '/annotate.mjs' ? path.join(src, p) : p === '/alpine.erofs' ? image
     : p === '/none.js' ? path.join(here, 'none.js') : part(p);
   const part = p => {
@@ -78,12 +82,33 @@ export async function relay({ sites, port = PORT, test = null, update = null, al
       'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
       'cross-origin-resource-policy': 'same-origin', 'content-security-policy': `frame-ancestors ${origins.join(' ')}`
     };
-    if (p === '/config.json') return res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({ origins, test }));
+    if (p === '/config.json') return res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({ origins, version, test: test && { api: test.api, accounts: !!test.accounts } }));
     const say = (code, o) => res.writeHead(code, { ...head, 'content-type': 'application/json' }).end(JSON.stringify(o));
     if (p === '/version') return say(200, update ? await update.about(req.url.endsWith('?latest')) : { version, service: false });
     if (p === '/update') {                                 // only the panel itself may ask, by a click there
       if (!update || req.method !== 'POST' || req.headers.origin !== 'http://' + self) return res.writeHead(403, head).end();
       try { return say(200, await update.go()); } catch (e) { log('Update: ' + e.message); return say(500, { error: e.message }); }
+    }
+    if (p === '/auth/callback') {                          // OpenAI sends the browser back here
+      let done = false, words;
+      try {
+        if (req.method !== 'GET') return res.writeHead(405, head).end();
+        const end = await plan.finish(new URL(req.url, 'http://x').searchParams);
+        if (end.again) return res.writeHead(302, { ...head, 'cache-control': 'no-store', location: end.again }).end();
+        done = end.plan; words = done ? 'You are signed in. You can close this tab and go back to the editor.' : 'You are signed in, but Handpress may not use your ChatGPT plan. Go back to the editor to try again.'; } catch (e) { words = e.message; }
+      const safe = words.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+      return res.writeHead(200, { ...head, 'cache-control': 'no-store', 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" })
+        .end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Handpress</title><body style="font:17px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 20px"><h1 style="font-size:22px">${done ? 'Signed in' : 'Handpress'}</h1><p>${safe}</p>`);
+    }
+    const what = /^\/chatgpt\/(start|status|cancel|token|models|out)$/.exec(p)?.[1];
+    if (what) {                                            // only the panel itself, with this browser's own key
+      if (req.method !== 'POST' || req.headers.origin !== 'http://' + self) return res.writeHead(403, head).end();
+      head['cache-control'] = 'no-store';
+      const key = String(req.headers['x-handpress-key'] || '');
+      try {
+        return say(200, what === 'start' ? { url: plan.start(key, req.url.endsWith('?other')) } : what === 'status' ? plan.status(key) : what === 'cancel' ? (plan.cancel(key), {})
+          : what === 'token' ? { token: await plan.token(key) } : what === 'models' ? { models: await plan.models(key) } : await plan.signOut(key));
+      } catch (e) { return say(e.code === 'signed-out' ? 401 : 502, { error: e.message, code: e.code || '' }); }
     }
     let f;
     try { f = Object.hasOwn(LIBS, p) ? await lib(LIBS[p]) : file(p); } catch (e) { log(e.message); return res.writeHead(502, head).end(); }
