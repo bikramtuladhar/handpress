@@ -8,7 +8,6 @@
  *   GET  /api/me
  *   GET  /api/file?path=    a file as GitHub currently has it, with its blob sha
  *   GET  /api/pages         the pages in the repository (with newPages on)
- *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
  *   /api/agent              files for the owner's coding agent, and its save (see agent.js)
  *   /api/publish, /api/history   how a deploy is going, earlier versions, going back (see history.js)
  *   GET  /api/draft?page=   shows a page that is still a draft in this browser (see draft.js)
@@ -17,7 +16,6 @@
  * The files in the repository are the content. A save is a commit; the history is the undo.
  */
 import { signSession, readSession, isAdmin, site, isEditable, isPage, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
-import { aiInfo, aiModels, aiAsk } from './ai.js';
 import { agent, isOwner } from './agent.js';
 import { history, publishing } from './history.js';
 import { draftPage } from './draft.js';
@@ -54,7 +52,7 @@ async function api(req, env, url) {
   // CSRF: the cookie is SameSite=Strict, and writes must be JSON, which a cross-site form cannot send.
   if (req.method === 'POST' && !String(req.headers.get('content-type')).startsWith('application/json')) throw fail(415, 'JSON only');
 
-  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', ai: aiInfo(env), history: true, drafts: true });
+  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', history: true, drafts: true });
   if (route === 'GET /api/draft') return draftPage();
 
   if (route === 'POST /api/login') {
@@ -91,9 +89,6 @@ async function api(req, env, url) {
     return json({ pages: dir.filter(f => f.type === 'file' && isPage(f.name, cfg)).map(f => f.name) });
   }
 
-  const aiKey = req.headers.get('x-ai-key') || '';
-  if (route === 'GET /api/ai') return json({ models: await aiModels(env, url.searchParams.get('provider'), aiKey) });
-  if (route === 'POST /api/ai') return json({ text: await aiAsk(env, await req.json(), aiKey) });
 
   const ag = /^\/api\/agent(?:\/([a-z]+))?$/.exec(url.pathname);
   if (ag && (req.method === 'GET' || req.method === 'POST')) {

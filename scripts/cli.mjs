@@ -4,7 +4,7 @@
  *   handpress keys "<glob>" [--global "header, footer"]   add the keys the editor edits by
  *   handpress components "<glob>" [--sync] [--from page.html]   check that shared components match, or make them
  *   handpress blank <page.html> [--title "My site"] [--kit landing]   a new page to build with the editor's AI
- *   handpress agent <https://your-site>          run on your own computer: Claude Code for the editor's Agent panel
+ *   handpress agent <https://your-site>          run on your own computer: the editor's AI, with your Claude Code, Codex or opencode
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -130,7 +130,7 @@ a { color: var(--accent); }
   const { relay, PORT } = await import('../src/agent/relay.mjs');
   try {
     const { origins } = await relay({ sites });
-    console.log(`Claude Code is ready for ${origins.join(' and ')}\nOpen the Agent panel there, in Chrome or Edge on this computer. Keep this window open; Ctrl+C stops it.`);
+    console.log(`The Agent is ready for ${origins.join(' and ')}\nOpen the Agent panel there, in Chrome or Edge on this computer. Keep this window open; Ctrl+C stops it.`);
   } catch (e) {
     console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. It is probably already running in another window.` : e.code === 'ERR_INVALID_URL' ? 'That is not a web address. Example: handpress agent https://example.com' : e.message);
     process.exit(1);

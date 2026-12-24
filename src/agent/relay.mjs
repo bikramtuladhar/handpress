@@ -2,25 +2,44 @@
  * The owner's Mac half of the Agent panel:  handpress agent https://your-site
  *
  * The editor shows this server's page in a frame. That page boots Linux in the browser (unkernel) and
- * runs Claude Code in it, signed in to the owner's Claude subscription. A browser cannot open plain
- * network connections, so this server carries them, and only to Anthropic, port 443. They are
- * encrypted from Claude Code to Anthropic: nothing here can read them, and no login is stored here.
+ * runs Claude Code, Codex or opencode in it, on the owner's own plan. A browser cannot open plain
+ * network connections, so this server carries them, and only to the makers of these three, port 443.
+ * They are encrypted from the tool to its maker: nothing here can read them, and no login is stored here.
  *
  * It listens on this computer only, and only the site named on the command line may show it.
  */
 import http from 'node:http';
+import crypto from 'node:crypto';
 import net from 'node:net';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 export const PORT = 4117;
-const HOSTS = ['api.anthropic.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com'];
+const HOSTS = ['api.anthropic.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com',      // Claude Code
+  'auth.openai.com', 'chatgpt.com',                                                                      // Codex
+  'opencode.ai'];                                                                                       // opencode
+// Two small libraries opencode needs, from Alpine Linux. A browser may not fetch them from there itself.
+const LIBS = {
+  '/libgcc.apk': ['libgcc-13.2.1_git20231014-r0.apk', 'bf24d3dc0964fe73c2ae534a9de4dfc06474d522c9a1331906d0f97afb29c827'],
+  '/libstdc++.apk': ['libstdc++-13.2.1_git20231014-r0.apk', '6d67c4d38a7d5704760fd5247fd148126f84cef0acaacf17be36068abe1c418f']
+};
+async function lib([name, sum]) {                          // downloaded when first asked for, checked, and kept
+  const at = path.join(os.homedir(), '.cache/handpress', name), good = b => crypto.createHash('sha256').update(b).digest('hex') === sum;
+  if (fs.existsSync(at) && good(fs.readFileSync(at))) return at;
+  const r = await fetch('https://dl-cdn.alpinelinux.org/alpine/v3.19/main/aarch64/' + encodeURIComponent(name));
+  const b = Buffer.from(await r.arrayBuffer());
+  if (!r.ok || !good(b)) throw new Error(`could not get ${name}`);
+  fs.mkdirSync(path.dirname(at), { recursive: true });
+  fs.writeFileSync(at, b);
+  return at;
+}
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 
-/** test: { api: 'http://name:port' } points Claude Code at a pretend API on this computer (test/agent.mjs only). */
+/** test: { api: 'http://name:port' } points the tools at a pretend API on this computer (test/agent.mjs only). */
 export async function relay({ sites, port = PORT, test = null, log = console.log }) {
   const origins = sites.map(s => new URL(/^https?:/.test(s) ? s : 'https://' + s).origin);
   const at = name => path.dirname(fileURLToPath(import.meta.resolve(name)));
@@ -28,11 +47,11 @@ export async function relay({ sites, port = PORT, test = null, log = console.log
   const parse5 = at('parse5'), entities = fs.existsSync(path.join(parse5, '../node_modules/entities/dist')) ? path.join(parse5, '../node_modules/entities/dist') : path.join(parse5, '../../entities/dist');
   const { fetchDistro } = await import('unkernel/node');
   const image = await fetchDistro('alpine');                // 4 MB, downloaded once and checked
-  const allowed = new Set(HOSTS.map(h => h + ':443'));
+  const allowed = new Set(HOSTS.map(h => h + ':443')), told = new Set();
   if (test) allowed.add(new URL(test.api).host);
 
   const self = `127.0.0.1:${port}`;
-  const file = p => p === '/' ? path.join(here, 'panel.html') : p === '/panel.js' || p === '/panel.css' ? path.join(here, p)
+  const file = p => p === '/' ? path.join(here, 'panel.html') : /^\/(panel\.js|panel\.css|tools\.js)$/.test(p) ? path.join(here, p)
     : p === '/lib.js' || p === '/annotate.mjs' ? path.join(src, p) : p === '/alpine.erofs' ? image
     : p === '/none.js' ? path.join(here, 'none.js') : part(p);
   const part = p => {
@@ -40,7 +59,7 @@ export async function relay({ sites, port = PORT, test = null, log = console.log
     return m && !p.includes('..') ? path.join({ vm, parse5, entities }[m[1]], m[2]) : null;
   };
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     // a page elsewhere cannot reach this under another name (DNS rebinding)
     if (req.headers.host !== self) return res.writeHead(403).end();
     const p = new URL(req.url, 'http://x').pathname;
@@ -49,7 +68,8 @@ export async function relay({ sites, port = PORT, test = null, log = console.log
       'cross-origin-resource-policy': 'same-origin', 'content-security-policy': `frame-ancestors ${origins.join(' ')}`
     };
     if (p === '/config.json') return res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({ origins, test }));
-    const f = file(p);
+    let f;
+    try { f = Object.hasOwn(LIBS, p) ? await lib(LIBS[p]) : file(p); } catch (e) { log(e.message); return res.writeHead(502, head).end(); }
     if (!f || !fs.existsSync(f)) return res.writeHead(404, head).end();
     const size = fs.statSync(f).size;
     Object.assign(head, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'accept-ranges': 'bytes' });
@@ -66,7 +86,7 @@ export async function relay({ sites, port = PORT, test = null, log = console.log
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
   server.on('upgrade', (req, sock, head) => {
     if (req.headers.host !== self || req.headers.origin !== 'http://' + self || req.url !== '/net/') return sock.destroy();
-    wss.handleUpgrade(req, sock, head, ws => carry(ws, allowed, log, test && new URL(test.api).host));
+    wss.handleUpgrade(req, sock, head, ws => carry(ws, allowed, to => { if (!told.has(to)) { told.add(to); log(`refused ${to}: not needed for the work`); } }, test && new URL(test.api).host));
   });
   await new Promise((ok, no) => server.once('error', no).listen(port, '127.0.0.1', ok));
   return { server, origins, close: () => { wss.clients.forEach(c => c.terminate()); server.close(); } };
@@ -93,7 +113,7 @@ function carry(ws, allowed, log, local) {
     const type = msg[0], id = msg.readUInt32LE(1), body = msg.subarray(5);
     if (type === CONNECT && body.length > 3 && !streams.has(id)) {
       const to = `${body.subarray(3).toString()}:${body.readUInt16LE(1)}`;
-      if (body[0] !== 1 || !allowed.has(to)) { log(`refused ${to}`); return send(CLOSE, id, Buffer.from([0x48])); }   // 0x48: blocked
+      if (body[0] !== 1 || !allowed.has(to)) { log(to); return send(CLOSE, id, Buffer.from([0x48])); }   // 0x48: blocked
       const [host, port] = to.split(':');
       const s = { sock: net.connect({ host: to === local ? '127.0.0.1' : host, port: +port, autoSelectFamily: true }), n: 0 };
       streams.set(id, s);

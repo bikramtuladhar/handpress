@@ -33,3 +33,5 @@ h2{margin:0;font-size:15px}
 .list{list-style:none;padding:0}.list li{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line)}
 .list .open{flex:1;min-width:0;display:grid;gap:2px;padding:10px 4px;border:0;background:none;text-align:left}.list .open:hover{background:#f4f4f4}.list b{font-weight:600;overflow-wrap:anywhere}
 .chats{position:sticky;top:0;z-index:1;margin:-14px -14px 0;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line)}.chats:empty{display:none}
+.with{display:grid;gap:8px}label.tool{display:flex;align-items:center;gap:10px;font-weight:400}select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit;min-width:0;max-width:100%}
+.code strong{font:600 22px/1.4 ui-monospace,monospace;letter-spacing:.06em}

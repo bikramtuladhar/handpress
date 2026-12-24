@@ -122,20 +122,16 @@ owner is likely to change.
 that become real keys. `fonts` (`[name, css]`) and `attributes` (`[attribute, label]`, extra fields in
 the Design panel) are optional.
 
-`ai` feeds the AI panel: `context` is brand-voice guidance, `provider` the default provider, `model`
-that provider's default model id, and `actions` extra quick actions for rewriting. On the Worker,
-the panel offers opencode, OpenRouter, Claude, Gemini, OpenAI and Groq, plus Cloudflare's own models
-with `"ai": { "binding": "AI" }`. Set a provider's key as a secret (`npx wrangler secret put
-OPENCODE_API_KEY`) to share it with every editor, or let each owner paste their own, which stays
-encrypted in their browser. The PHP half has no relay, so there only OpenRouter works.
+`ai` is for the owner's AI: `context` is brand-voice guidance and `actions` are extra quick actions for
+rewriting. There are no API keys to set: see `AGENT_OWNER` below.
 
 Pages generated from others (translations) go in `textPages` as well as `pages`: words only, and the
 site's build must read edited words back before regenerating.
 
-For bigger changes (new pages, layout, code) the owner can have Claude Code work on the repository from
-the site's **Agent** panel, on their own Claude subscription: see “The agent” in the README.
-
-`ai.providers` limits the AI panel to a list of provider ids.
+AI is for the site's owner, on the Worker only: Claude Code, Codex or opencode, on the owner's own plan
+(opencode: free models), running in the owner's browser. Set `AGENT_OWNER` to their email, and have them run
+`npx handpress agent https://their-site` on their computer: see “The agent” in the README. Other editors, and
+sites on the PHP back end, have the editor without AI.
 
 To let the owner add pages, set `"newPages": true` in `EDITOR` (PHP: `'new_pages' => true`): the
 bar gets **New page**, which makes an empty page around a `<main data-e-canvas>` canvas to build

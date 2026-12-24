@@ -18,7 +18,7 @@ return [
     'global_blocks' => ['header', 'footer'],
     'upload_dir' => 'uploads',
     'force_visible' => '',
-    'new_pages' => false,         // true: editors can create new pages (name.html) and build them with AI        // a selector to keep visible while editing, if you animate on scroll
+    'new_pages' => false,         // true: editors can create new pages (name.html)        // a selector to keep visible while editing, if you animate on scroll
 
     // Commit each save and push (needs git, shell access and a deploy key).
     'git' => true,

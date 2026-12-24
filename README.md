@@ -59,11 +59,10 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Page settings** | Title, meta description, and the text shown when the page is shared. |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Short help by task (add, arrange, style, AI, pages, saving), with buttons that take you there, and your own tips for each page with *Show me*. A three-line welcome shows once. |
-| **AI assistant** | One box in the side panel, always about the selected block. Say what you want and how much may change: **only this** block's look, **everything inside** it, **only the words** (layout and keys kept), or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. The answer shows on the page itself: **Keep** it, **Try again**, **Discard** it, or edit its HTML first. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Connect it once in **AI settings**: [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. A kept version undoes, drafts and saves like any typed change. |
-| **Agent** | For the site's owner: describe a bigger change and [Claude Code](https://code.claude.com) makes it, running inside the browser on the owner's own Claude subscription. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, or delete it. Claude’s unsaved changes are kept there, too, and **Refresh** draws the page again with every unsaved change in it. See [The agent](#the-agent). |
+| **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser. No API keys. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
 | **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas). It is a draft that only you see, in this browser, until you tick it in **Save** (with the PHP back end it is published at once). Click the canvas to start from a **starter kit** (landing page, studio / portfolio, the bakery example), a section, or a description for the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
-![Trying AI's version of a block before keeping it](docs/images/lists.png)
+![The Agent’s version of a heading, before saving it](docs/images/agent.png)
 ![The site data panel](docs/images/site-data.png)
 
 ## Quick start
@@ -177,39 +176,55 @@ for a header and footer found by selector, one per page.
 
 ## The agent
 
-Optional, Worker only. The Agent panel runs the real [Claude Code](https://code.claude.com) inside your
-browser, in a small Linux ([unkernel](https://www.npmjs.com/package/unkernel)), on your own Claude
-subscription. No API key, no server, no build job: an answer starts in seconds. Only `AGENT_OWNER` sees
-it, because a personal plan is not for serving other people.
+Optional, Worker only. All of Handpress's AI runs here: the real command-line tool of your choice, inside
+your browser, in a small Linux ([unkernel](https://www.npmjs.com/package/unkernel)). No API key, no server,
+no build job. Only `AGENT_OWNER` sees it, because a personal plan is not for serving other people; other
+editors, and sites on the PHP back end, have the editor without AI.
+
+| | Runs on | Download, once | Speed |
+|---|---|---|---|
+| [Claude Code](https://code.claude.com) | Your Claude subscription | 165 MB | Starts in seconds |
+| [Codex](https://openai.com/codex) | Your ChatGPT plan | 166 MB | Starts in seconds |
+| [opencode](https://opencode.ai) | Its free models, no account | 78 MB | Up to a minute to start after each page load, then slower than the others |
 
 1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
 2. On the owner's computer, run `npx handpress agent https://your-site` and leave it running. A web page
-   cannot open plain network connections, so this small helper carries Claude Code's, to Anthropic only.
-3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, and sign in
-   to Claude once. The first time, the browser downloads Claude Code (165 MB) and keeps it.
+   cannot open plain network connections, so this small helper carries the tool's, to its maker only.
+3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, choose a
+   tool, and sign in once (Claude Code and Codex). The browser keeps the tool and the sign-in. Change the
+   tool at any time under **Works with**; a chat goes on where it was.
 
-Optional: write the site's rules for Claude in `.github/agent.md`, and set `"agentCommand"` in the
+opencode's free models come from several companies. By default it uses one that, by
+[opencode's terms](https://opencode.ai/docs/zen/#privacy), does not keep or train on what it is sent. Those
+that may are marked in the list. Free models come and go.
+
+Optional: write the site's rules for the tool in `.github/agent.md`, a brand voice and quick actions in
+`window.EDITOR_HOOKS.ai` (`{ context, actions: [[label, instruction]] }`), and set `"agentCommand"` in the
 `EDITOR` config if the owner starts the helper in another way.
 
-Claude gets a copy of the site's text files with your unsaved edits. Each request also says where you are
+The tool gets a copy of the site's text files with your unsaved edits. Each request also says where you are
 looking: the page, the sections on screen, and the selected element with its HTML, its line numbers and the
-style rules that reach it, so Claude can start there instead of searching.
+style rules that reach it, so it can start there instead of searching.
 
 While it works, editing waits, and each edit shows on the canvas as it is made, scrolled to the changed
-element and marked **Not saved yet**. Click anything in that version to point Claude at it and ask for
+element and marked **Not saved yet**. Click anything in that version to point at it and ask for
 another change, **Discard** it, **Edit it first** (it becomes your own draft, to change by hand), or **Save** it as one commit. The marks are never saved. New elements get
 their keys, and a shared component changed on one page is copied to the others.
 
 What keeps it safe:
 
 - The helper listens on `127.0.0.1` only, lets only the site you named show it, and connects only to
-  Anthropic (`api.anthropic.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`), port 443. The
-  traffic is encrypted from Claude Code to Anthropic; the helper cannot read it.
-- The Claude login stays in this browser, under the helper's address. Your website cannot read it.
-- Claude can read, search, edit and write files in its copy. It has no shell, and cannot read its own login.
+  Anthropic (`api.anthropic.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`), OpenAI
+  (`auth.openai.com`, `chatgpt.com`) and `opencode.ai`, port 443. The traffic is encrypted from the tool to
+  its maker; the helper cannot read it.
+- Your sign-in stays in this browser, under the helper's address. Your website cannot read it.
+- Claude Code and opencode can read, search, edit and write files in the copy, and have no shell. Codex works
+  with shell commands; its own sandbox runs them, with that copy to write in, no network and no sight of any
+  sign-in.
 - Only site content is accepted (`SITE_DIR` and `i18n/*.json`), never workflows, server code, config or the
   editor itself. The panel checks this, and the Worker checks it again.
 - Until you save, its pages are shown in a sandbox that cannot reach your sign-in.
+- Each download is checked against a known checksum before it is used.
 
 ## How it works
 
@@ -217,9 +232,8 @@ What keeps it safe:
 |---|---|
 | `src/annotate.mjs` | Run over your pages once. Adds `data-e` keys so the editor can match an element in the live page with the same element in the file. |
 | `src/editor.js` | The browser half. Fetches the page's **source**, keeps it as a second DOM, and applies each edit to both. |
-| `src/agent.js` | The Agent panel's back end: hands out the site's files, and commits what Claude changed. |
-| `src/agent/` | The Agent panel itself: the helper on the owner's computer (`relay.mjs`) and the page it serves, which runs Linux and Claude Code. |
-| `src/ai.js` | Passes AI requests on to a provider, for signed-in editors only. Part of the Worker. |
+| `src/agent.js` | The Agent panel's back end: hands out the site's files, and commits what it changed. |
+| `src/agent/` | The Agent panel itself: the helper on the owner's computer (`relay.mjs`) and the page it serves, which runs Linux and Claude Code, Codex or opencode (`tools.js`). |
 | `src/worker.js` | The server half. Google sign-in, a strict allowlist, one commit per save. |
 
 The two-DOM trick is the heart of it. A live page has been rearranged by your own JavaScript:
@@ -251,21 +265,12 @@ Everything else is closed by default:
   execution in the uploads directory (see `docs/other-hosts.md`), and test it.
 - With `newPages`, editors may also create top-level `name.html` pages (never `admin.html`). A
   new file cannot overwrite an existing one: a file sent without a hash is refused if it exists.
-- An AI key is either a Worker secret or the editor's own. A secret (`OPENCODE_API_KEY`,
-  `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`) never
-  reaches a browser, but every signed-in editor can spend on it, so set a limit with the provider.
-- An editor's own key is kept in the browser, encrypted with AES-GCM under a key the browser
-  generates and stores as non-extractable (IndexedDB), so a copy of the browser's storage yields
-  only ciphertext. OpenRouter is called straight from the browser. The other providers refuse
-  calls from web pages, so the key goes with each request through your Worker, which passes it on and does not
-  store or log it. Script running on the page itself could still use the key; that is the same
-  trust boundary as above, so keep the admin list short.
 - The only outside hosts are `accounts.google.com` (the sign-in button),
   `oauth2.googleapis.com` (checking the sign-in token) and, for the Worker, `api.github.com`
-  (reading files and committing saves; `GITHUB_API` overrides it). When an editor uses the AI, the
-  chosen provider gets the request, and `models.dev` is read for opencode's model list. The Agent panel
-  downloads Claude Code from `registry.npmjs.org` and talks to Anthropic. The PHP half writes to disk
-  and never calls GitHub; it has no AI relay, so only OpenRouter works there. There is no telemetry.
+  (reading files and committing saves; `GITHUB_API` overrides it). The Agent
+  panel downloads its tool from `registry.npmjs.org` (for opencode also two libraries from
+  `dl-cdn.alpinelinux.org`), and talks to that tool's maker. The PHP half writes to disk and never calls
+  GitHub. There is no telemetry.
 
 ## Working on Handpress
 
@@ -276,7 +281,7 @@ npm run example     # the sample bakery site on wrangler dev
 npm run demo:build  # regenerate demo/ from the example
 ```
 
-`npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
+`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
 `npm run test:browser` drives the example in a real browser, in the layout for sites that forbid frames — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks

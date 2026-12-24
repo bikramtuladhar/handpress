@@ -55,10 +55,8 @@
   // time each page is edited.
   var GUIDE = HOOKS.guide || {};
   var ON_DRAFT = location.pathname === '/api/draft', PAGE = ON_DRAFT ? new URLSearchParams(location.search).get('page') || 'index.html' : pageFile(location.pathname);
-  var DRAFT_KEY = 'ed-draft', CLIP_KEY = 'ed-clip', AI_KEY = 'ed-ai', PAGES_KEY = 'ed-pages';
-  // The AI assistant (through the back end, or OpenRouter straight from the browser). Per-site extras in
-  // window.EDITOR_HOOKS.ai: { context: brand-voice notes, provider: 'openrouter'|'opencode'|…,
-  // model: that provider's default model id, actions: [[label, instruction], …] }.
+  var DRAFT_KEY = 'ed-draft', CLIP_KEY = 'ed-clip', PAGES_KEY = 'ed-pages';
+  // For the agent, per site, in window.EDITOR_HOOKS.ai: { context: brand-voice notes, actions: [[label, instruction], …] }.
   var AI_HOOKS = HOOKS.ai || {};
 
   var src = null, srcSha = null;              // this page's source DOM + the sha it came from
@@ -699,7 +697,7 @@
       ['Copy', function () { clip(el, 'Copied'); refreshBar('Copied.'); }, K + 'C'],
       clips()[0] ? ['Paste after', function () { select(insertAfter(el, clips()[0].html), true); }, K + 'V'] : false,
       ['Duplicate', function () { dup(el); select(current, true); }, K + 'D'],
-      ['Change with AI', function () { askFor(el); }],
+      hasAgent() && ['Change with AI', function () { askFor(el); }],
       ['More…', function () {
         menu(x, y, [
           ['All style settings', function () { openDesign(); }],
@@ -746,8 +744,7 @@
         HISTORY ? ['Checkpoints: earlier versions', openHistory] : false,
         null,
         ['Guide', openGuide],
-        ['AI settings', function () { openAiSettings(); }],
-        agentBtn.hidden ? false : ['Agent: ask Claude Code', function () { openAgent(); }],
+        !hasAgent() ? false : ['Agent: Claude Code, Codex, opencode', function () { openAgent(); }],
         shell.narrow() ? false : ['Hide or show the panels', function () { shell.root.classList.toggle('ed-focus'); }, '\\'],
         null,
         ['Discard all unsaved edits', discard],
@@ -756,7 +753,7 @@
     });
     menuBtn.classList.add('ed-keep');
     var aiBtn = itool('spark', 'AI', 'Change the selected block with AI, or add a new section', function () { askFor(pinned); });
-    aiBtn.classList.add('ed-ai-btn');
+    aiBtn.classList.add('ed-ai-btn', 'ed-needs-agent');
     pageBtn = h('button', { type: 'button', className: 'ed-btn ed-pagename ed-keep', title: 'Pages', on: { click: function () { leftTab('pages'); } } }, [h('strong', { textContent: pageLabel(PAGE) })]);
     bar = h('div', { className: 'ed-bar ed-bar--top' }, [
       h('span', { className: 'ed-group ed-start' }, [menuBtn, pageBtn, status]),
@@ -781,7 +778,7 @@
     }
     shell.nav.replaceChildren.apply(shell.nav, [['pages', 'page', 'Pages'], ['layers', 'list', 'Layers'], ['add', 'plus', 'Add']].filter(function (n) { return !(TEXT_ONLY && n[0] === 'add'); })
       .map(function (n) { return sheetBtn(n[0], n[1], n[2], function () { leftTab(n[0]); }); })
-      .concat(sheetBtn('edit', 'sliders', 'Edit', function () { openDesign(); shell.sheet('right'); }), h('button', { type: 'button', on: { click: function () { askFor(pinned); } } }, [ico('spark'), h('span', { textContent: 'Ask AI' })])));
+      .concat(sheetBtn('edit', 'sliders', 'Edit', function () { openDesign(); shell.sheet('right'); }), h('button', { type: 'button', className: 'ed-needs-agent', on: { click: function () { askFor(pinned); } } }, [ico('spark'), h('span', { textContent: 'Ask AI' })])));
     shell.onSheet = function () {
       var open = shell.root.getAttribute('data-sheet'), on = open === 'left' ? shell.tab : open === 'right' ? 'edit' : '';
       $$('[data-nav]', shell.nav).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-nav') === on)); });
@@ -891,7 +888,7 @@
     if (TEXT_ONLY || !src) return;
     if (!at) return alert('This page has no place for a new section.');
     var items = LIBRARY.filter(function (b) { return /^\s*<section/i.test(b[2]) && (!only || b[0] === only); });
-    if (!only && at.ref.hasAttribute('data-e-canvas') && !at.ref.children.length) items = STARTERS.map(function (k) { return ['', 'Whole page: ' + k.name, aiSanitize(k.html, 'section')]; }).concat(items);
+    if (!only && at.ref.hasAttribute('data-e-canvas') && !at.ref.children.length) items = STARTERS.map(function (k) { return ['', 'Whole page: ' + k.name, cleanHtml(k.html, 'section')]; }).concat(items);
     var d = modal(only === 'Forms' ? 'Add a form' : 'Add a section', [
       h('p', { className: 'ed-note', textContent: only === 'Forms' ? 'Pick one to start from. Every field, label and button can be changed after.' : 'Pick one to start from. Everything in it can be changed, moved or removed after.' }),
       h('div', { className: 'ed-picks' }, items.map(function (b) {
@@ -899,8 +896,8 @@
           d.close();
           try { var el = insertAt(at.ref, b[2], at.how); select(el, true); el.scrollIntoView({ block: 'center' }); refreshBar('Added. Click any part of it to change it.'); } catch (e) { alert(e.message); }
         } } }, [thumb(b[2]), h('strong', { textContent: b[1] })]);
-      }).concat(h('button', { type: 'button', className: 'ed-pick', on: { click: function () { d.close(); askFor(null, at); } } },
-        [h('span', { className: 'ed-thumb ed-thumb--ai' }, [ico('spark')]), h('strong', { textContent: 'Describe it to AI' })])))
+      }).concat(hasAgent() ? h('button', { type: 'button', className: 'ed-pick', on: { click: function () { d.close(); askFor(null, at); } } },
+        [h('span', { className: 'ed-thumb ed-thumb--ai' }, [ico('spark')]), h('strong', { textContent: 'Describe it to AI' })]) : []))
     ]);
     d.classList.add('ed-modal--wide');
     $$('.ed-thumb', d).forEach(function (t) { var i = t.firstChild; if (i.style) i.style.setProperty('--s', t.clientWidth / 1200); });
@@ -1021,7 +1018,7 @@
     } });
   }
   function buildBar() {
-    agentBtn = tool('Agent', 'Ask Claude Code to change the site: pages, layout, code, translations', function () { openAgent(); });
+    agentBtn = tool('Agent', 'Ask Claude Code, Codex or opencode to change the site: pages, layout, code, translations', function () { openAgent(); });
     agentBtn.hidden = true;                // shown once the server says this is the owner
     status = h('span', { className: 'ed-status', role: 'status' });
     saveBtn = tool('Save', 'Save all pending edits (every page) and publish', save);
@@ -1051,9 +1048,9 @@
         tool('Page', 'Page title, description and all images on this page', openPagePanel),
         Object.keys(DATA_FILES).length ? tool('Site data', 'Lists and settings the site renders from its data file', openDataPanel) : null,
         tool('Guide', 'What you can change on this page, and how', openGuide),
-        tool('AI', 'Change the selected block with AI, or add a new section', function () { askFor(pinned); }),
+        needsAgent(tool('AI', 'Change the selected block with AI, or add a new section', function () { askFor(pinned); })),
         agentBtn,
-        NEW_PAGES ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
+        NEW_PAGES ? tool('New page', 'Start a new page', newPage) : null
       ]),
       status,
       h('span', { className: 'ed-group ed-end' }, [
@@ -1091,7 +1088,6 @@
   }
   function lock(msg) {
     setEditing(false);
-    dropTrial();
     $$('.ed-btn, .ed-select', bar).forEach(function (b) { if (!/Sign out|Reload/.test(b.textContent) && !b.classList.contains('ed-keep')) b.disabled = true; });
     status.textContent = msg;
     if (!shell) return;
@@ -1121,7 +1117,6 @@
   /* ------------------------------------------------------------- editing */
   function setEditing(on) {
     syncUnits();
-    if (!on) dropTrial();
     editing = on && !!src && !AG.state && !looking && !holding;
     document.documentElement.classList.toggle('ed-on', editing);
     // Collapsed sections open while editing (their titles are editable text, so a click can't toggle them).
@@ -1194,7 +1189,6 @@
   }
   function onKey(e, fromPanel) {
     if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); return save(); }
-    if (trial && trial.revert && /^(Escape|Enter|Delete|Backspace)$/.test(e.key) && !e.target.closest('button, input, textarea, select')) { e.preventDefault(); if (e.key === 'Escape') dropTrial(true); return; }
     var inText = e.target.closest && e.target.closest('[contenteditable], input, textarea, select');
     if (e.key === 'Escape' && armed) { arm(null); return; }
     if ((e.metaKey || e.ctrlKey) && !inText && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
@@ -1215,7 +1209,6 @@
   // While editing, clicks never follow links, submit forms, open the lightbox or play audio.
   function onClick(e) {
     if (!editing || e.target.closest('[data-ed-ui]')) return;
-    if (trial && trial.revert) { e.preventDefault(); e.stopPropagation(); return refreshBar('Keep or discard the AI’s version first.'); }
     if (armed) { e.preventDefault(); e.stopPropagation(); armClick(e); return; }
     var hit = e.target.closest('[data-e]'), again = !!hit && pinned === hit;
     var box = e.target.closest('dialog'), x = e.target.closest('button, a');
@@ -1505,7 +1498,7 @@
       linkBtns[1] = itool('go', 'Open link', 'Open this link (your edits are kept)', function () { go(anchors(current)[0].href); }),
       openBtn,
       imgBtn = tool('Replace', 'Upload another picture, or change its description', function () { openImage(current); }),
-      itool('spark', 'AI', 'Change this with AI', function () { askFor(current); }),
+      needsAgent(itool('spark', 'AI', 'Change this with AI', function () { askFor(current); })),
       itool('trash', 'Delete', 'Remove this (Undo brings it back)', function () { del(current); })
     ]);
     else itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, TEXT_ONLY ? [openBtn, tool('Design', 'Labels and hints of this block', function () { select(current, true); openDesign(); })] : [
@@ -1523,14 +1516,14 @@
       openBtn,
       imgBtn = tool('Replace', 'Upload another picture, or change its description', function () { openImage(current); }),
       tool('Design', 'Size, spacing, colours, layout and details of this block', function () { select(current, true); openDesign(); }),
-      tool('AI', 'Change this with AI', function () { askFor(current); }),
+      needsAgent(tool('AI', 'Change this with AI', function () { askFor(current); })),
       tool('✕', 'Remove this (Undo, or + → paste, brings it back)', function () { del(current); })
     ]);
     document.body.append(itemBar);
     document.addEventListener('pointerover', function (e) {
       if (!editing || dragging || e.target.closest('[data-ed-ui]')) return;
       if (shell) {                                     // the workspace only outlines what a click would select
-        var over = armed || (trial && trial.revert) ? null : e.target.closest('[data-e]');
+        var over = armed ? null : e.target.closest('[data-e]');
         $$('.ed-hover').forEach(function (n) { n.classList.remove('ed-hover'); });
         if (over && over !== pinned && srcEl(keyOf(over))) over.classList.add('ed-hover');
         return;
@@ -1763,17 +1756,17 @@
     var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl+';
     function left(t) { return function () { if (shell) leftTab(t); else if (t === 'add') openLibrary(); else openLayers(); }; }
     var words = ['Words and pictures', ['Click any text and type. Shift+Enter starts a new line.', 'Right-click anything for its font, size, colours, alignment and corners. Select words first to style only those.', 'Copy style and Paste style, in the same menu, make one thing look like another.', 'Shift + right-click opens the browser’s own menu, for spelling.', 'Click a picture to select it, and again to replace it or describe it.']];
-    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. Claude’s unsaved changes do, too. If something looks wrong or missing, press Refresh (the round arrow): the page is drawn again and nothing is lost. The number on Save shows how many.', 'Save publishes all of them, on every page. A card shows how far it is, also after a reload: usually under a minute.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.', HISTORY ? 'Every save is a checkpoint. Open Checkpoints to look at an earlier version, go back to it, or give one a name. Going back is a save, too, so you can undo it.' : ''], HISTORY && [['Open Checkpoints', openHistory]]];
+    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. The agent’s unsaved changes do, too. If something looks wrong or missing, press Refresh (the round arrow): the page is drawn again and nothing is lost. The number on Save shows how many.', 'Save publishes all of them, on every page. A card shows how far it is, also after a reload: usually under a minute.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.', HISTORY ? 'Every save is a checkpoint. Open Checkpoints to look at an earlier version, go back to it, or give one a name. Going back is a save, too, so you can undo it.' : ''], HISTORY && [['Open Checkpoints', openHistory]]];
     if (TEXT_ONLY) return [['This is a translated page', ['Click any text to change its words.', 'The layout, pictures and sections follow the original page. Change them there.', 'Need another wording? Select a text and ask AI.']], saving];
     return [
       words,
-      ['Add something', ['“Add” has text, buttons, cards, videos and whole sections. Click one, or drag it onto the page.', 'Point between two sections and press “+ Add section”.', 'An empty box or section can be filled by dropping things in, or by AI.'],
+      ['Add something', ['“Add” has text, buttons, cards, videos and whole sections. Click one, or drag it onto the page.', 'Point between two sections and press “+ Add section”.', 'An empty box or section can be filled by dropping things in' + (hasAgent() ? ', or by AI.' : '.')],
         [['Open Add', left('add')], ['Add a section', function () { openSections(sectionSpot()); }], FORMS && ['Add a form', function () { openSections(sectionSpot(), 'Forms'); }]]],
       ['Move and arrange', ['Drag ⠿ to move a block. The blue line shows where it will land.', 'Drag its edges to resize it. Esc selects the block around it.', '“Layers” lists everything, also what is hidden or inside a pop-up. Drag to reorder, double-click to rename, use the eye to hide.', 'To place something anywhere, open Position and choose “Moves freely”.'],
         [['Open Layers', left('layers')]]],
       ['Change how it looks', ['Select a block: its size, spacing, colours and layout are in the panel.', 'In the phone view, style changes apply to phones only.']],
-      ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent: Claude Code, on your own subscription. Click what you mean first: Claude is told what is selected and which part of the page you see. Its edits show on the page as it works, marked “Not saved yet”. Nothing is live until you press Save. Your chats stay in this browser: carry on after a reload, or open one under Earlier chats.' : ''],
-        [['Ask AI', function () { askFor(pinned); }], ['AI settings', function () { openAiSettings(); }], agentBtn && !agentBtn.hidden && ['Open Agent', function () { openAgent(); }]]],
+      hasAgent() && ['Let AI do it', ['It works with your own Claude Code, Codex or opencode, inside this browser. Choose which one in the Agent panel.', 'Select one thing, say what you want, and choose how much may change: only this block, everything inside it, or only its words. For bigger work, such as several pages, write it in the Agent panel.', 'The result shows on the page first. Save it, change it by hand, or discard it.'],
+        [['Ask AI', function () { askFor(pinned); }], ['Open Agent', function () { openAgent(); }]]],
       ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. It is a draft that only you see: work on it as long as you like, then press Save and tick it to publish. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
         [NEW_PAGES && ['New page', newPage], ['Page settings', openPagePanel], Object.keys(DATA_FILES).length && ['Site data', function () { openDataPanel(); }]]],
       saving,
@@ -2498,9 +2491,9 @@
     DATA_FILES = cfg.dataFiles || {};
     TEXT_PAGES = cfg.textPages || [];
     DRAFTS = !!cfg.drafts;
+    try { if (localStorage.getItem('ed-ai')) { localStorage.removeItem('ed-ai'); indexedDB.deleteDatabase('ed-ai-vault'); } } catch (e) { /* storage off */ }   // API keys of earlier versions
     Object.keys(draft.made).forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
     TEXT_ONLY = isTextPage(PAGE);
-    AI_SERVER = cfg.ai || null;
     HISTORY = !!cfg.history;
     AGENT_CMD = cfg.agentCommand || '';
     GLOBAL_BLOCKS = cfg.globalBlocks || [];
@@ -2529,7 +2522,6 @@
     document.addEventListener('contextmenu', function (e) {
       var el = editing && !e.target.closest('[data-ed-ui]') && e.target.closest('[data-e]');
       if (!el || TEXT_ONLY || !srcEl(keyOf(el)) || e.shiftKey) return;     // with Shift: the browser's own menu, for spelling
-      if (trial && trial.revert) return;
       e.preventDefault();
       var w = pressed === undefined ? wordsAt() : pressed, at = toUI(e.clientX, e.clientY);
       pressed = undefined;
@@ -2545,7 +2537,7 @@
     addEventListener('pagehide', syncUnits);
 
     ME = api('me').catch(function () { return {}; });
-    ME.then(function (me) { if (me.agent) { agentBtn.hidden = false; $$('.ed-ask-agent', UI).forEach(function (n) { n.hidden = false; }); agentListen(); } });
+    ME = ME.then(function (me) { if (me.agent) { isOwner = true; agentBtn.hidden = false; [document, UI].forEach(function (d) { $$('.ed-needs-agent', d).forEach(function (n) { n.classList.remove('ed-needs-agent'); }); }); agentListen(); } return me; });
     refreshBar('Loading…');
     var f;
     try {
@@ -2559,6 +2551,7 @@
       }
       return lock(e.status === 400 || e.status === 404 ? 'This page can’t be edited. ' + e.message : 'Editor unavailable: ' + e.message);
     }
+    await ME;                                           // before the panels are drawn: with or without the agent
     var live = draft.made[PAGE] ? f.content : await fetchServed(PAGE);
     await loadUploads();
     if (!sameFile(live, f.content)) {                    // saved, not live yet: show what was saved
@@ -2594,7 +2587,10 @@
   // with the unsaved edits, and hands back what Claude changed: shown over the canvas, then saved as
   // one commit. While Claude has a copy, editing waits, so neither can overwrite the other.
   var AGENT_URL = 'http://127.0.0.1:4117', AGENT_CMD = '', agentBtn = null;
-  var AG = {}, ME = Promise.resolve({});
+  var AG = {}, ME = Promise.resolve({}), isOwner = false;
+  function hasAgent() { return isOwner; }                // its buttons are for the site's owner only
+  function needsAgent(b) { b.classList.add('ed-needs-agent'); return b; }
+  function agentName() { return AG.name || 'Claude'; }   // whichever tool the panel works with
   try { var agHost = shell || window; AG = agHost.edAgent = agHost.edAgent || { state: '' }; } catch (e) { /* no workspace */ }
   function agentTell(type, more) {
     if (AG.up) AG.frame.contentWindow.postMessage(Object.assign({ handpress: 1, type: type }, more), AGENT_URL);
@@ -2642,7 +2638,8 @@
     var now = JSON.stringify(c);
     if (type === 'context' && !text && now === AG.sent) return;
     AG.sent = now;
-    c.text = text || '';
+    c.text = text || ''; c.task = text && AG.task || '';
+    if (text) AG.text = AG.task = '';
     agentTell(type, c);
   }
   var agentTimer = 0;
@@ -2656,8 +2653,8 @@
     else if (m.edAt) { AG.pick = m.edAt.pick; AG.seen = Array.isArray(m.edAt.seen) ? m.edAt.seen.slice(0, 3) : []; AG.y = +m.edAt.y || 0; agentSoon(); }
   }
   function agentNote() {
-    return AG.state === 'working' ? 'Claude is working on a copy. You can edit when it is done.'
-      : AG.state === 'ready' ? 'This is Claude’s version. Save it, edit it or discard it in the Agent panel.' : '';
+    return AG.state === 'working' ? agentName() + ' is working on a copy. You can edit when it is done.'
+      : AG.state === 'ready' ? 'This is ' + agentName() + '’s version. Save it, edit it or discard it in the Agent panel.' : '';
   }
   function agentBusy() {                                // true: the caller must wait
     if (!agentNote()) return false;
@@ -2686,6 +2683,7 @@
       };
       if (m.type === 'ready') { AG.up = true; AG.kept = !!AG.files && AG.state === 'ready'; AG.el.classList.add('ed-agent-up'); agentContext('hello', AG.text); }
       else if (m.type === 'badge') { if (!AG.kept) agentState(m.text); }      // it is still starting: Claude's changes stay up
+      else if (m.type === 'name') { AG.name = String(m.name || '').slice(0, 30); agentHead(); refreshBar(); }
       else if (m.type === 'kept') { AG.kept = false; reply(Promise.resolve(AG.files ? { site: agentCopy(), files: AG.files } : {})); }
       else if (m.type === 'site') reply(agentSite());
       else if (m.type === 'result') { AG.files = m.files; agentShow(); agentKeep(); }
@@ -2704,8 +2702,9 @@
     agentState(AG.state);
     agentContext('hello');
   }
-  function openAgent(text) {
-    AG.text = typeof text === 'string' ? text : '';
+  // task: how much may change. With one, the panel starts at once; without, the text waits in its box.
+  function openAgent(text, task) {
+    AG.text = typeof text === 'string' ? text : ''; AG.task = AG.text && task || '';
     endLook();
     $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
     if (!AG.el) {
@@ -2719,7 +2718,7 @@
     if (shell) shell.root.classList.remove('ed-focus');
   }
   function agentHead() {
-    $('.ed-drawer__head', AG.el).replaceChildren(h('h2', { textContent: 'Agent · Claude Code' }),
+    $('.ed-drawer__head', AG.el).replaceChildren(h('h2', { textContent: 'Agent' + (AG.name ? ' · ' + AG.name : '') }),
       h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { AG.el.hidden = true; } } }));
   }
   function agentConnect() {
@@ -2728,18 +2727,18 @@
     AG.el.classList.remove('ed-agent-up');
     var help = $('.ed-agent-help', AG.el), cmd = (AGENT_CMD || 'npx handpress agent') + ' ' + location.origin;
     help.replaceChildren(h('p', { role: 'status', textContent: 'Connecting to your computer…' }));
-    AG.frame = h('iframe', { title: 'Claude Code', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network', src: AGENT_URL + '/' });
+    AG.frame = h('iframe', { title: 'Agent', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network', src: AGENT_URL + '/' });
     AG.el.append(AG.frame);
     setTimeout(function () {
       if (AG.up) return;
       var copy = tool('Copy', 'Copy the command', function () { navigator.clipboard.writeText(cmd).then(function () { copy.textContent = 'Copied'; }); });
-      help.replaceChildren(h('p', { textContent: 'Claude Code runs in this browser, through a small helper on your own computer. The helper is not answering.' }),
+      help.replaceChildren(h('p', { textContent: 'Claude Code, Codex or opencode runs in this browser, through a small helper on your own computer. The helper is not answering.' }),
         h('ol', { className: 'ed-guide' }, [
           h('li', {}, ['On this computer, open Terminal' + (AGENT_CMD ? '' : ' in the site’s folder') + ' and run:', h('code', { className: 'ed-agent-cmd', textContent: cmd }), copy]),
           h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
           h('li', {}, ['Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
         h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on the computer where the helper runs.' }));
-      if (AG.files) help.append(h('p', { textContent: 'The page shows Claude’s changes from before. They are not saved yet. You can save, edit or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
+      if (AG.files) help.append(h('p', { textContent: 'The page shows ' + agentName() + '’s changes from before. They are not saved yet. You can save, edit or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
         pubBtn('Save', function () { agentSave('').catch(function () { /* the bar says why */ }); }, true), DRAFTS && pubBtn('Edit it first', function () { try { agentAdopt(); } catch (e) { alert(e.message); } }), pubBtn('Discard', function () { agentDrop(); agentState(''); })]));
     }, 3000);
   }
@@ -2756,6 +2755,7 @@
     async function some() { for (var f; (f = todo.shift());) { shas[f.path] = f.sha; text[f.path] = await get(f.sha); } }
     await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(some));
     if (site.rules) rules = await get(site.rules);
+    if (AI_HOOKS.context) rules += '\n\nThe site’s voice: ' + AI_HOOKS.context;
     var mine = await collect();
     mine.files.forEach(function (f) {
       if (f.content == null) return;                    // a new image: its name is enough
@@ -2770,13 +2770,13 @@
   function agentCopy() { return Object.assign({}, AG.site, { files: AG.site.text.map(function (p) { return { path: p, content: AG.text0[p] }; }) }); }
   // Claude's unsaved changes, kept in this browser like your own: they are still there after a reload.
   function agentKeep() {
-    var k = AG.files && { dir: AG.dir, files: AG.files, text0: AG.text0, shas: AG.shas, mine: AG.mine, site: AG.site, page: AG.page };
+    var k = AG.files && { dir: AG.dir, files: AG.files, text0: AG.text0, shas: AG.shas, mine: AG.mine, site: AG.site, page: AG.page, name: AG.name };
     return idb('readwrite', function (st) { k ? st.put(k, 'site') : st.clear(); }, 'ed-agent').catch(function () { /* no IndexedDB */ });
   }
   async function agentRestore() {
     var me = await ME, k = me.agent && await idb('readonly', function (st) { return st.get('site'); }, 'ed-agent').catch(function () {});
     if (!k || !k.files || AG.files || AG.state || busy) return;
-    ['dir', 'files', 'text0', 'shas', 'mine', 'site'].forEach(function (n) { AG[n] = k[n]; });
+    ['dir', 'files', 'text0', 'shas', 'mine', 'site', 'name'].forEach(function (n) { AG[n] = k[n]; });
     agentState('ready');
     agentShow(k.page === PAGE ? PAGE : '');
     openAgent();
@@ -2793,14 +2793,14 @@
       var files = AG.files.map(function (f) { html += f.content; return { path: f.path, content: f.content, sha: AG.shas[f.path] }; });
       AG.mine.forEach(function (f) { if (f.content != null && !by[full(f, AG.dir)]) { if (news.indexOf(f.path) >= 0) { kept[f.path] = { html: f.content, seq: 0, isNew: true }; return; } html += f.content; files.push({ path: full(f, AG.dir), content: f.content, sha: f.sha }); } });
       Object.keys(ups).forEach(function (p) { if (html.indexOf(p) >= 0) files.push({ path: AG.dir + p, base64: ups[p].b64 }); });
-      var done = await api('agent/save', { files: files, message: 'Claude: ' + String(title || 'edit the site').slice(0, 150) });
+      var done = await api('agent/save', { files: files, message: agentName() + ': ' + String(title || 'edit the site').slice(0, 150) });
     } catch (e) { busy = false; refreshBar('Not saved: ' + e.message); throw e; }
     clearDraft(true);
     keepDrafts(kept, AG.dir);
     var own = files.filter(function (f) { return f.path.indexOf(AG.dir) === 0; }).map(function (f) { return { path: f.path.slice(AG.dir.length), content: f.content }; });
     AG.state = '';
     agentDrop();
-    saved(own, done.commit, 'Claude: ' + String(title || 'edit the site').slice(0, 80));
+    saved(own, done.commit, agentName() + ': ' + String(title || 'edit the site').slice(0, 80));
     return {};
   }
 
@@ -2842,7 +2842,7 @@
     AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
     var files = {};
     Object.keys(now).forEach(function (p) { if (p.indexOf(AG.dir) === 0) files[p.slice(AG.dir.length)] = now[p]; });
-    var fresh = versionFrame(page, html, files, y, 'Claude’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
+    var fresh = versionFrame(page, html, files, y, agentName() + '’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
     fresh.className = 'ed-agent-view';
     AG.view = fresh;
     fresh.classList.add('ed-agent-next');               // what was there stays in sight until this one is drawn
@@ -2924,7 +2924,7 @@
   function refresh() {
     if (busy) return;
     ASSETS = {};
-    if (AG.files && AG.view) { agentShow(AG.page); return refreshBar('Drawn again. Claude’s changes are not saved yet.'); }
+    if (AG.files && AG.view) { agentShow(AG.page); return refreshBar('Drawn again. ' + agentName() + '’s changes are not saved yet.'); }
     if (AG.state === 'working' && !shell) return refreshBar();
     if (looking) endLook();
     syncUnits();
@@ -2992,7 +2992,6 @@
 
   function select(el, keepScroll) {
     if (!el || !srcEl(keyOf(el))) return;
-    if (trial && trial.revert) dropTrial();
     askAt = null;
     pinned = held = el;
     showItemBar(el);
@@ -3011,7 +3010,6 @@
     else el.scrollIntoView({ block: r.height > innerHeight - 160 ? 'start' : 'center' });
   }
   function unselect() {
-    if (trial && trial.revert) dropTrial();
     pinned = held = null; current = null;
     itemBar.hidden = true;
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
@@ -3022,7 +3020,7 @@
   function drawFrame() {
     agentSoon();
     if (!frameEl) return;
-    var ok = editing && !TEXT_ONLY && pinned && pinned.isConnected && !(trial && trial.revert);
+    var ok = editing && !TEXT_ONLY && pinned && pinned.isConnected;
     var r = ok && rectOf(pinned);
     frameEl.hidden = !ok || !r.width;
     if (frameEl.hidden) return;
@@ -3576,7 +3574,6 @@
     ].filter(Boolean);
     var fresh = !$('.ed-drawer') && top == null;
     var o = offsetOf(el), fieldEl = !!el.closest('[data-field]');
-    if (trial && trial.revert) { panel = side([bc, askBox(el)]); return tie(); }     // what is on the page is not the real block yet
     panel = side([bc, askBox(el)].concat(formPanel(el, group)).concat(TEXT_ONLY ? [] : [scope, phoneMode() && h('p', { className: 'ed-note', textContent: 'Style changes below apply to screens up to 700 px wide.' })], [
       details.length && !fieldEl && group('Details', true, details)
     ], TEXT_ONLY ? [] : [
@@ -3713,247 +3710,30 @@
     return false;
   }
 
-  /* ------------------------------------------------------------------- ai */
-  var AI_SERVER = null;    // from /api/config when the back end relays AI calls: { ids: [provider], keys: [providers it holds a key for] }
-  // AI relayed by the back end when it can (src/ai.js), else OpenRouter straight from the browser.
-  // Keys pasted here go only to the chosen provider and are stored encrypted (see aiVault). Every result passes through
-  // aiSanitize and is committed as an ordinary op, so AI edits undo, draft and save like typed
-  // changes.
-  var aiCtx = null, aiModelCache = {};
+  /* ------------------------------------------------------------------- html that comes in */
 
-  // AI providers the editor can talk to.
-  // Each keeps its own key and model, so switching back and forth loses nothing.
-  var AI_PROVIDERS = {
-    openrouter: {
-      label: 'OpenRouter',
-      base: 'https://openrouter.ai/api/v1',
-      keyHint: 'sk-or-v1-…',
-      keyHelp: 'Free key from openrouter.ai/keys.',
-      defaultModel: 'openrouter/free',
-      defaultLabel: 'Auto — routes to a free model',
-      headers: function (key) { return { 'Authorization': 'Bearer ' + key, 'HTTP-Referer': location.origin, 'X-Title': 'Handpress' }; },
-      models: async function () {
-        var d = await (await fetch('https://openrouter.ai/api/v1/models')).json();
-        return (d.data || []).filter(function (m) { return m.pricing && (+m.pricing.prompt === 0 || /:free$/.test(m.id)); })
-          .filter(function (m) { return !/rerank|embedding|whisper|tts|moderation/i.test(m.id); })
-          .sort(function (a, b) { return (/:free$/.test(b.id) ? 1 : 0) - (/:free$/.test(a.id) ? 1 : 0) || String(a.name).localeCompare(String(b.name)); })
-          .map(function (m) { return [m.id, m.name + (/:free$/.test(m.id) ? ' (free)' : '')]; });
-      }
-    },
-    // The rest go through the back end (src/ai.js), which has their addresses and, often, their keys.
-    opencode: { label: 'opencode', relay: true, keyHint: 'opencode key', keyHelp: 'Key from opencode.ai/auth.', defaultModel: '' },
-    cloudflare: { label: 'Cloudflare Workers AI', relay: true, keyHint: '', keyHelp: '', defaultModel: '' },
-    anthropic: { label: 'Claude (Anthropic)', relay: true, keyHint: 'sk-ant-…', keyHelp: 'Key from platform.claude.com.', defaultModel: 'claude-opus-5-6', defaultLabel: 'Claude Opus 5.6' },
-    gemini: { label: 'Google Gemini', relay: true, keyHint: 'Gemini API key', keyHelp: 'Key from aistudio.google.com.', defaultModel: '' },
-    openai: { label: 'OpenAI', relay: true, keyHint: 'sk-…', keyHelp: 'Key from platform.openai.com.', defaultModel: '' },
-    groq: { label: 'Groq', relay: true, keyHint: 'gsk_…', keyHelp: 'Key from console.groq.com.', defaultModel: '' }
-  };
-  function serverKey(id) { return !!AI_SERVER && AI_SERVER.keys.indexOf(id) >= 0; }
-  // Through the server only when needed: it holds the key, or the provider refuses calls from a web page.
-  function relayed(id) { return serverKey(id) || (!!AI_SERVER && !!AI_PROVIDERS[id].relay && AI_SERVER.ids.indexOf(id) >= 0); }   // set by the site's owner: nothing to paste
-
-  function aiHas(id) { return !!AI_PROVIDERS[id] && (!AI_HOOKS.providers || AI_HOOKS.providers.indexOf(id) >= 0) && (relayed(id) || !AI_PROVIDERS[id].relay); }
-
-  // Settings in localStorage (ed-ai): { provider, models: {provider: model id}, sealed: {provider: encrypted key} }.
-  function aiRaw() { try { var s = JSON.parse(localStorage.getItem(AI_KEY)); return s && typeof s === 'object' ? s : {}; } catch (e) { return {}; } }
-  function aiSettings() {
-    var def = aiHas(AI_HOOKS.provider) ? AI_HOOKS.provider : (AI_SERVER && AI_SERVER.keys.filter(aiHas)[0]) || 'openrouter';
-    var s = aiRaw(), d = { provider: aiHas(s.provider) ? s.provider : def, models: {}, sealed: s.sealed || {} };
-    if (AI_HOOKS.model) d.models[def] = AI_HOOKS.model;          // the hook's default, until the owner picks one
-    if (!s.provider && s.model) d.models.openrouter = s.model;  // the earliest single-OpenRouter shape
-    Object.assign(d.models, s.models || {});
-    return d;
-  }
-  function writeAiSettings(s) {
-    try { localStorage.setItem(AI_KEY, JSON.stringify({ provider: s.provider, models: s.models, sealed: s.sealed })); }
-    catch (e) { /* private mode: settings last for this session only */ }
-  }
-  function aiPatch(fn) { var s = aiSettings(); fn(s); writeAiSettings(s); }
-
-  // API keys are encrypted with an AES-GCM key made in this browser and kept in IndexedDB as a
-  // non-extractable CryptoKey: the editor can use it, but no script can read it out. A copy of
-  // localStorage (a synced profile, a backup, a malicious extension reading storage, a screenshot
-  // of dev tools) holds only ciphertext, useless anywhere else. Script running on this page could
-  // still decrypt, which no in-browser scheme can prevent.
-  var vault = null, aiMemKeys = {};                   // aiMemKeys: when this browser cannot encrypt (no https)
-  function aiVault() {
-    return vault || (vault = idb('readonly', function (st) { return st.get('k'); }, 'ed-ai-vault').then(function (k) {
-      return k || crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']).then(function (nk) {
-        return idb('readwrite', function (st) { st.put(nk, 'k'); }, 'ed-ai-vault').then(function () { return nk; });
-      });
-    }));
-  }
-  async function aiSeal(text) {
-    var iv = crypto.getRandomValues(new Uint8Array(12));
-    var ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, await aiVault(), new TextEncoder().encode(text)));
-    var all = new Uint8Array(12 + ct.length); all.set(iv); all.set(ct, 12);
-    return btoa(String.fromCharCode.apply(null, all));
-  }
-  async function aiUnseal(b64) {
-    if (!b64) return '';
-    try {
-      var all = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
-      return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, await aiVault(), all.slice(12)));
-    } catch (e) { return ''; }                         // site data cleared: the key has to be pasted again
-  }
-  async function aiGetKey(pid) { return aiMemKeys[pid] || aiUnseal(aiSettings().sealed[pid]); }
-  async function aiSetKey(pid, key) {
-    var sealed = '';
-    try { if (key) sealed = await aiSeal(key); delete aiMemKeys[pid]; }
-    catch (e) { aiMemKeys[pid] = key; }               // ponytail: kept for this page load only, never stored in plain text
-    aiPatch(function (s) { if (sealed) s.sealed[pid] = sealed; else delete s.sealed[pid]; });
-  }
-  async function aiMigrate() {                         // earlier versions kept keys in plain text: seal them
-    var raw = aiRaw(), plain = raw.keys || (raw.key ? { openrouter: raw.key } : null);
-    if (!plain) return;
-    for (var pid in plain) if (plain[pid] && AI_PROVIDERS[pid]) await aiSetKey(pid, plain[pid]);
-    aiPatch(function () {});                           // rewrite without the plain-text fields
-  }
-
-  async function aiAsk(system, user, opts) {
-    opts = opts || {};
-    var s = aiSettings(), p = AI_PROVIDERS[s.provider] || AI_PROVIDERS.openrouter;
-    var key = await aiGetKey(s.provider), model = s.models[s.provider] || p.defaultModel;
-    if (!model) throw new Error('Choose a model under “Model & key” first.');
-    if (!key && !serverKey(s.provider)) throw new Error('No ' + p.label + ' API key yet. Add one under “Model & key” (' + p.keyHint + ').');
-    if (relayed(s.provider)) {
-      return aiRead((await aiRelay('ai', key, { provider: s.provider, model: model, system: system, user: user, json: !!opts.json, maxTokens: opts.maxTokens })).text, opts);
-    }
-    var body = {
-      model: model,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      max_tokens: opts.maxTokens || 900,
-      temperature: opts.temperature == null ? 0.7 : opts.temperature
-    };
-    if (opts.json) body.response_format = { type: 'json_object' };
-    var r;
-    try {
-      r = await fetch(p.base + '/chat/completions', {
-        method: 'POST',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, p.headers(key)),
-        body: JSON.stringify(body)
-      });
-    } catch (e) {
-      throw new Error('Could not reach ' + p.label + ' (network or blocked). Check the connection and try again.');
-    }
-    var d = await r.json().catch(function () { return {}; });
-    if (!r.ok) {
-      var m = (d.error && d.error.message) || d.message || 'Error ' + r.status;
-      if (r.status === 401) throw new Error(p.label + ' rejected the API key. Copy it again (' + p.keyHint + ').');
-      if (r.status === 402) throw new Error('This ' + p.label + ' model needs credits. Pick a free model under “Model & key”.');
-      if (r.status === 429) throw new Error('Rate limited on “' + model + '” (' + p.label + '). Wait a moment, or pick another model.');
-      throw new Error(p.label + ': ' + m);
-    }
-    var content = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
-    if (!content) throw new Error('The model returned nothing. Try again, or pick another model.');
-    return aiRead(content, opts);
-  }
-  async function aiRelay(path, key, body) {
-    var hd = key ? { 'x-ai-key': key } : {};
-    if (body) hd['content-type'] = 'application/json';
-    var r = await fetch('/api/' + path, body ? { method: 'POST', headers: hd, body: JSON.stringify(body) } : { headers: hd, cache: 'no-store' });
-    var d = await r.json().catch(function () { return {}; });
-    if (!r.ok) throw new Error(d.error || 'Error ' + r.status);
-    return d;
-  }
-  function aiRead(content, opts) {
-    if (opts.json) {
-      var jm = /\{[\s\S]*\}/.exec(String(content));
-      if (!jm) throw new Error('Expected JSON from the model. Try again, or pick another model.');
-      try { return JSON.parse(jm[0]); } catch (e) { throw new Error('The model’s JSON was not valid. Try again.'); }
-    }
-    return String(content).replace(/^\s*```(?:html)?\s*|\s*```\s*$/g, '');
-  }
-
-  // The provider's models, with its default pinned first; free ones come first in the rest.
-  async function aiModels(pid) {
-    if (aiModelCache[pid]) return aiModelCache[pid];
-    var p = AI_PROVIDERS[pid];
-    var list = relayed(pid)
-      ? (await aiRelay('ai?provider=' + pid, await aiGetKey(pid))).models.map(function (m) { return [m.id, m.name + (m.free ? ' (free)' : '')]; })
-      : await p.models();
-    if (!list.length) return p.defaultModel ? [[p.defaultModel, p.defaultLabel]] : [];   // not cached: a key may come
-    if (!p.defaultModel) return (aiModelCache[pid] = list);
-    return (aiModelCache[pid] = [[p.defaultModel, p.defaultLabel]]
-      .concat(list.filter(function (m) { return m[0] !== p.defaultModel; })));
-  }
-
-  // What the AI knows about the site: its CSS (tokens, element and class rules used here), the
-  // page's HTML outline, voice. Rebuilt after each AI edit; capped so free-model context stays cheap.
-  function buildDesignContext() {
-    if (aiCtx) return aiCtx;
-    var used = {}, rules = [];
-    $$('[class]').forEach(function (n) {
-      if (n.closest('[data-ed-ui]')) return;
-      String(n.getAttribute('class') || '').split(/\s+/).forEach(function (c) { if (c && !/^ed-/.test(c)) used[c] = 1; });
-    });
-    var BASIC = /(^|[\s,>+~(])(:root|html|body|main|section|article|header|footer|nav|h[1-6]|p|a|ul|ol|li|img|figure|blockquote|button|table)\b/;
-    function wanted(t) {
-      var sel = t.split('{')[0];
-      if (/\.ed-|\[data-ed|\.ed-on/.test(sel)) return false;     // the editor's own chrome
-      return BASIC.test(sel) || (sel.match(/\.[a-zA-Z][\w-]*/g) || []).some(function (c) { return used[c.slice(1)]; });
-    }
-    Array.prototype.forEach.call(document.styleSheets, function (ss) {
-      if (ss.href && ss.href.indexOf(location.origin) !== 0) return;   // same-origin only
-      if (ss.ownerNode && ss.ownerNode.closest && ss.ownerNode.closest('[data-ed-ui]')) return;
-      try { Array.prototype.forEach.call(ss.cssRules || [], function (r) { var t = r.cssText.replace(/\s+/g, ' '); if (wanted(t)) rules.push(t.slice(0, 400)); }); }
-      catch (e) { /* unreadable sheet */ }
-    });
-    var outline = '';
-    if (src) {
-      var b = src.body.cloneNode(true);
-      $$('script, style, noscript, template', b).forEach(function (n) { n.remove(); });
-      $$('svg', b).forEach(function (n) { n.textContent = ''; });
-      (function trim(n) {
-        Array.prototype.slice.call(n.childNodes).forEach(function (c) {
-          if (c.nodeType === 3) c.data = c.data.replace(/\s+/g, ' ').slice(0, 80);
-          else if (c.nodeType === 1) { c.removeAttribute('data-e'); c.removeAttribute('data-e-list'); trim(c); }
-        });
-      })(b);
-      outline = b.innerHTML.replace(/>\s+</g, '><').slice(0, 6000);
-    }
-    aiCtx = [
-      'You are an expert front-end developer writing HTML for a hand-built static website. You know semantic HTML5 and CSS well.',
-      'SITE CSS (the page already loads it; reuse its classes and custom properties):\n' + (rules.join('\n').slice(0, 7000) || '(no stylesheet: a blank site)'),
-      'CURRENT PAGE HTML (outline, text shortened):\n' + (outline || '(empty)'),
-      BLOCKS.length ? 'Block templates the site offers:\n' + BLOCKS.map(function (b) { return b[0] + ': ' + b[1]; }).join('\n') : '',
-      GUIDE[PAGE] && GUIDE[PAGE].length ? 'What belongs on this page: ' + GUIDE[PAGE].map(function (t) { return t[0]; }).join(' ') : '',
-      AI_HOOKS.context ? 'Brand voice notes from the site author: ' + AI_HOOKS.context : '',
-      'RULES\n' + [
-        '- Match the voice, tone and length of the existing copy.',
-        '- Reuse the classes and section shapes above. Where no class fits (e.g. a blank page), use inline style="" on containers, built on the CSS custom properties (var(--…)) when there are any; keep it responsive (flex/grid with wrap, max-width, no fixed pixel widths).',
-        '- Semantic HTML: section, h2/h3, p, ul, figure, a. Images: real https URLs or the site’s own, always with alt.',
-        '- For new content: mark each editable text element data-e="t0" (list items data-e="i0"); the editor assigns final keys.',
-        '- No <script>, <style>, <iframe>, forms, inline event handlers, or javascript: links.',
-        '- Return only what was asked: no preamble, no explanations, no markdown fences.'
-      ].join('\n')
-    ].filter(Boolean).join('\n\n');
-    return aiCtx;
-  }
-
-  // Model output before it touches the page: dangerous tags/attributes out. 'section' output keeps
-  // its data-e keys (insertAt's rekey() numbers them fresh) and every top-level element gets one, so
-  // whatever the AI adds can be selected, moved and edited; a fallback keys text leaves when the
-  // model forgot them. 'text' unwraps a single wrapper the model echoed; 'clean' only cleans.
-  var AI_DROP = /^(script|style|iframe|object|embed|form|input|button|textarea|select|meta|link|base|noscript)$/i;
-  var AI_INLINE = /^(A|EM|STRONG|B|I|BR|SPAN|CODE|SMALL|SUP|SUB|MARK)$/;
-  function aiKeyFallback(root) {
+  // HTML typed by hand, before it touches the page: dangerous tags/attributes out. 'section' keeps its
+  // data-e keys (insertAt's rekey() numbers them fresh) and gives every top-level element one, so it can be
+  // selected, moved and edited; a fallback keys text leaves that have none. 'clean' only cleans.
+  var DROP_TAGS = /^(script|style|iframe|object|embed|form|input|button|textarea|select|meta|link|base|noscript)$/i;
+  var INLINE_TAGS = /^(A|EM|STRONG|B|I|BR|SPAN|CODE|SMALL|SUP|SUB|MARK)$/;
+  function keyFallback(root) {
     if (root.querySelector('[data-e]')) return;
     var keyed = [];
     [root].concat($$('*', root)).forEach(function (n) {
       if (/^(SCRIPT|STYLE)$/i.test(n.tagName) || !n.textContent.trim()) return;
       if (keyed.some(function (p) { return p.contains(n); })) return;                         // inside something already keyed
       var kids = Array.prototype.slice.call(n.children);
-      if (kids.length && !kids.every(function (c) { return AI_INLINE.test(c.tagName); })) return;   // a container: key its children
+      if (kids.length && !kids.every(function (c) { return INLINE_TAGS.test(c.tagName); })) return;   // a container: key its children
       n.setAttribute('data-e', 't0');
       keyed.push(n);
     });
   }
-  function aiSanitize(html, mode) {
+  function cleanHtml(html, mode) {
     var wrap = src.createElement('div');
     wrap.innerHTML = String(html == null ? '' : html);
     $$('*', wrap).forEach(function (n) {
-      if (AI_DROP.test(n.tagName)) { n.remove(); return; }
+      if (DROP_TAGS.test(n.tagName)) { n.remove(); return; }
       Array.prototype.slice.call(n.attributes).forEach(function (a) {
         if (/^on/i.test(a.name)) n.removeAttribute(a.name);
         else if (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && !safeUrl(a.value)) n.removeAttribute(a.name);
@@ -3961,59 +3741,46 @@
       n.removeAttribute('data-ed-ui');
       n.removeAttribute('contenteditable');
     });
-    if (mode === 'text') {
-      var kids = Array.prototype.slice.call(wrap.children);
-      if (kids.length === 1 && /^(P|DIV|H1|H2|H3|H4|H5|H6|SECTION|ARTICLE|BLOCKQUOTE|LI|UL|OL)$/.test(kids[0].tagName) &&
-        !kids[0].hasAttribute('data-e') && !wrap.textContent.replace(kids[0].textContent, '').trim()) return kids[0].innerHTML;
-    }
     if (mode !== 'section') return wrap.innerHTML;
-    aiKeyFallback(wrap);
+    keyFallback(wrap);
     Array.prototype.forEach.call(wrap.children, function (c) { if (!c.hasAttribute('data-e')) c.setAttribute('data-e', 'i0'); });
     return wrap.innerHTML.trim();
   }
   // An in-place edit must not add, drop or rename the data-e keys inside a block: drafts and ops
-  // point at them, and the annotator numbers them. Guard against a model that restructures.
-  function aiSameKeys(el, html) {
+  // point at them, and the annotator numbers them.
+  function sameKeys(el, html) {
     var probe = src.createElement('div');
     probe.innerHTML = html;
     var keys = function (root) { return $$('[data-e]', root).map(keyOf).sort().join(','); };
     return keys(el) === keys(probe);
   }
 
-  // Where the AI works when opened from the bar: an empty canvas, else the last editable block.
   function describe(el) {
     var cls = String(el.getAttribute('class') || '').split(/\s+/).filter(function (c) { return c && !/^ed-/.test(c); })[0];
     var text = el.textContent.replace(/\s+/g, ' ').trim();
     return '<' + el.tagName.toLowerCase() + (cls ? '.' + cls : '') + '>' +
       (el.hasAttribute('data-e-canvas') ? ' page canvas' + (el.children.length ? '' : ' (empty)') : text ? ' “' + text.slice(0, 48) + (text.length > 48 ? '…' : '') + '”' : '');
   }
-  function crumbs(el) {                                 // where it sits: "main > section.features > div.cards"
-    var out = [];
-    for (var n = el.parentElement; n && n !== document.body; n = n.parentElement) {
-      var c = String(n.getAttribute('class') || '').split(/\s+/).filter(function (x) { return x && !/^ed-/.test(x); })[0];
-      out.unshift(n.tagName.toLowerCase() + (c ? '.' + c : ''));
-    }
-    return out.join(' > ') || 'body';
-  }
-  // Asking AI always works the same way: the box in the panel names what it is about (the selected block,
-  // or a new section when nothing is selected) and how much may change. The answer is tried on the page
-  // itself; Keep makes it one ordinary, undoable edit, Discard puts the page back.
-  var AI_MODES = { style: 'Only this', replace: 'Everything inside', edit: 'Only the words', 'in': 'Add inside', after: 'Add below' };
-  var AI_HINTS = { edit: 'e.g. shorter and friendlier', style: 'e.g. dark background, more space, rounded', replace: 'e.g. two columns, photo on the left', 'in': 'What should go here? e.g. three price cards', after: 'What should it be? e.g. a section with three price cards' };
-  var AI_QUICK = {
+  // Asking the agent about a part of the page always works the same way: the box in the panel names what it
+  // is about (the selected block, or a new section when nothing is selected) and how much may change. The
+  // Agent panel then runs it, on the owner's Claude Code, Codex or opencode, and shows the result to keep or not.
+  var ASK_MODES = { style: 'Only this', replace: 'Everything inside', edit: 'Only the words', 'in': 'Add inside', after: 'Add below' };
+  var ASK_HINTS = { edit: 'e.g. shorter and friendlier', style: 'e.g. dark background, more space, rounded', replace: 'e.g. two columns, photo on the left', 'in': 'What should go here? e.g. three price cards', after: 'What should it be? e.g. a section with three price cards' };
+  var ASK_TASKS = {
+    style: 'Change only how the selected element itself looks. Leave its words, and everything inside it, as they are.',
+    replace: 'You may change the selected element and everything inside it, and nothing outside it.',
+    edit: 'Change only the words in the selected element. Keep its elements, links and attributes as they are.',
+    'in': 'Add this inside the selected element, after what is already there. Leave the rest of the page as it is.',
+    after: 'Add this as a new element directly after the selected one, in the style of the site. Leave the rest of the page as it is.'
+  };
+  var ASK_QUICK = {
     edit: [['Shorter', 'Make it noticeably shorter, keeping the key point.'], ['Clearer', 'Make it clearer and easier to read, same meaning.'], ['Friendlier', 'Make it warmer and friendlier, same meaning.']].concat(AI_HOOKS.actions || []),
     style: [['More space', 'Give it more breathing room.'], ['Dark', 'Give it a dark background with readable text.'], ['Rounded', 'Give it a soft background and rounded corners.']],
     replace: [['Two columns', 'Lay it out in two columns that stack on a phone.'], ['Simpler', 'Make it simpler and calmer: fewer words and parts.']],
     'in': [['Three cards', 'Three cards, each with a short title and one line.'], ['Questions', 'Four common questions with short answers.'], ['Call to action', 'A short headline, one line and a button.']]
   };
-  AI_QUICK.after = AI_QUICK['in'];
-  var trial = null, askAt = null, askMode = null;        // trial: { el, mode, text, busy, msg, html, revert }
-  function dropTrial(redraw) {
-    var t = trial;
-    trial = null;
-    if (t && t.revert) t.revert();
-    if (redraw) { if (pinned) select(pinned, true); else openDesign(); }
-  }
+  ASK_QUICK.after = ASK_QUICK['in'];
+  var askAt = null, askMode = null;
   function askFor(el, at) {                             // open the box, ready to type
     if (!src) return;
     if (el) select(el, true); else if (at) unselect();
@@ -4023,160 +3790,51 @@
     var box = $('.ed-askai textarea', panel);
     if (box) { box.scrollIntoView({ block: 'nearest' }); box.focus({ preventScroll: true }); }
   }
-  function aiConnected(pid) { return serverKey(pid) || !!aiMemKeys[pid] || !!aiSettings().sealed[pid]; }
   function askBox(el) {
-    var t = trial, pid = aiSettings().provider, connected = aiConnected(pid), spot = el || (askAt || sectionSpot() || {}).ref;
-    if (!spot) return null;
-    function box(title, kids) { return h('div', { className: 'ed-askai' }, [h('strong', {}, [ico('spark'), title])].concat(kids)); }
-    if (t && t.busy) return box('Working on it…', [h('p', { className: 'ed-ask-said', role: 'status', textContent: '“' + t.text + '”' }), tool('Stop', 'Forget this request', function () { dropTrial(true); })]);
-    if (t && t.revert) return box('Here is AI’s version', [
-      h('p', { className: 'ed-ask-said', role: 'status', textContent: 'It’s on the page now, but not kept yet.' }),
-      h('p', { className: 'ed-ai-run' }, [h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Keep', on: { click: keepTrial } }),
-        tool('Try again', 'Ask for another version', function () { askAi(t.el, t.mode, t.text); }), tool('Discard', 'Put the page back (Esc)', function () { dropTrial(true); })]),
-      h('button', { type: 'button', className: 'ed-textlink', textContent: t.mode === 'style' ? 'Edit its CSS first' : 'Edit its HTML first', on: { click: function () { editTrial(); } } })]);
+    var spot = el || (askAt || sectionSpot() || {}).ref;
+    if (!spot || !hasAgent()) return null;
     var kind = kindOf(keyOf(spot)), empty = kind === 'i' && !spot.textContent.trim() && !$('img, input, iframe, video', spot);
     var modes = !el ? [askAt ? askAt.how === 'in' ? 'in' : 'after' : (sectionSpot() || {}).how === 'in' ? 'in' : 'after'] : TEXT_ONLY ? ['edit'] : empty ? ['in'] : kind === 't' ? ['edit', 'style'] : kind === 'm' ? ['style'] : ['style', 'replace', 'edit', 'in', 'after'];
     var mode = modes.indexOf(askMode) >= 0 ? askMode : modes.indexOf('replace') >= 0 ? 'replace' : modes[0];
-    if (t && t.mode && modes.indexOf(t.mode) >= 0) mode = t.mode;
-    var seg = modes.length < 2 ? null : h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'What AI may change' }, modes.map(function (m) {
-      return h('button', { type: 'button', 'data-m': m, textContent: kind === 't' ? { edit: 'Its words', style: 'Its look' }[m] : AI_MODES[m], on: { click: function () { mode = askMode = m; draw(); } } });
+    var seg = modes.length < 2 ? null : h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'How much may change' }, modes.map(function (m) {
+      return h('button', { type: 'button', 'data-m': m, textContent: kind === 't' ? { edit: 'Its words', style: 'Its look' }[m] : ASK_MODES[m], on: { click: function () { mode = askMode = m; draw(); } } });
     }));
-    var ask = h('textarea', { rows: 2, value: t ? t.text : '', 'aria-label': 'Ask AI', on: { keydown: function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } } } });
+    var ask = h('textarea', { rows: 2, 'aria-label': 'What should change', on: { keydown: function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } } } });
     var chips = h('div', { className: 'ed-chips' });
     function draw() {
-      ask.placeholder = AI_HINTS[mode];
+      ask.placeholder = ASK_HINTS[mode];
       $$('button', seg || h('i')).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-m') === mode)); });
-      chips.replaceChildren.apply(chips, AI_QUICK[mode].map(function (q) { return h('button', { type: 'button', title: q[1], textContent: q[0], on: { click: function () { run(q[1]); } } }); }));
+      chips.replaceChildren.apply(chips, ASK_QUICK[mode].map(function (q) { return h('button', { type: 'button', title: q[1], textContent: q[0], on: { click: function () { run(q[1]); } } }); }));
     }
     function run(text) {
       text = typeof text === 'string' ? text : ask.value.trim();
       if (!text) return ask.focus();
-      var inner = mode === 'in' && el && empty && $('[data-e-box]', el), go = function () { askAi(inner || spot, mode, text); };
-      if (aiConnected(aiSettings().provider)) go(); else openAiSettings(go);
+      var inner = mode === 'in' && el && empty && $('[data-e-box]', el);
+      if (spot !== pinned || inner) select(inner && srcEl(keyOf(inner)) ? inner : spot, true);    // what “the selected element” means
+      openAgent(text, ASK_TASKS[mode]);
     }
     draw();
-    return box(!el ? 'Add a section with AI' : empty ? 'Fill this with AI' : 'Change with AI', [seg, ask, chips,
-      t && t.msg ? h('p', { className: 'ed-ask-err', role: 'alert', textContent: t.msg }) : null,
-      h('div', { className: 'ed-ask-end' }, [h('button', { type: 'button', className: 'ed-textlink', textContent: connected ? AI_PROVIDERS[pid].label : 'Connect an AI', title: 'AI settings', on: { click: function () { openAiSettings(); } } }),
-        h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: !el ? 'Add' : empty ? 'Fill' : 'Go', on: { click: run } })]),
-      h('button', { type: 'button', className: 'ed-textlink ed-ask-agent', hidden: !agentBtn || agentBtn.hidden, textContent: 'A bigger change? Ask Claude Code', on: { click: function () { openAgent(ask.value.trim()); } } })]);
+    return h('div', { className: 'ed-askai' }, [h('strong', {}, [ico('spark'), !el ? 'Add a section with AI' : empty ? 'Fill this with AI' : 'Change with AI']), seg, ask, chips,
+      h('div', { className: 'ed-ask-end' }, [h('button', { type: 'button', className: 'ed-textlink', textContent: 'Open Agent', title: 'For anything bigger: several pages, layout, code', on: { click: function () { openAgent(ask.value.trim()); } } }),
+        h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: !el ? 'Add' : empty ? 'Fill' : 'Go', on: { click: run } })])]);
   }
-  async function askAi(el, mode, text) {
-    syncUnits();
-    dropTrial();
-    var t = trial = { el: el, mode: mode, text: text, busy: true };
-    openDesign();
-    try {
-      var html = await aiWrite(el, mode, text);
-      if (trial !== t) return;                          // stopped, or asked something else meanwhile
-      if (!editing || !el.isConnected) throw new Error('That block is gone. Select another.');
-      t.html = html;
-      t.revert = tryOn(el, mode, html);
-    } catch (e) { t.msg = e.message; }
-    if (trial !== t) return;
-    t.busy = false;
-    itemBar.hidden = !!t.revert || !current;
-    drawFrame();
-    openDesign();
-  }
-  function tryOn(el, mode, html) {                      // show it on the page only; returns what puts the page back
-    var was = el.getAttribute('style'), added = [];
-    if (mode === 'style') el.style.cssText = cssText(cssFrom(html), was);
-    else {
-      if (mode === 'edit') {
-        var copy = el.cloneNode(false);
-        copy.innerHTML = aiSanitize(html, 'clean');
-        copy.removeAttribute('contenteditable');
-        added = [copy];
-      } else added = fragments(document, aiSanitize(html, 'section')).filter(function (n) { return n.nodeType === 1; });
-      added.forEach(function (n) { [n].concat($$('[data-e]', n)).forEach(function (x) { x.removeAttribute('data-e'); }); n.classList.add('ed-try'); });
-      if (mode === 'in') el.append.apply(el, added); else el.after.apply(el, added);
-      if (mode === 'edit' || mode === 'replace') el.classList.add('ed-away');
-    }
-    (added[0] || el).scrollIntoView({ block: 'nearest', behavior: 'instant' });
-    return function () {
-      added.forEach(function (n) { n.remove(); });
-      el.classList.remove('ed-away');
-      if (mode === 'style') { if (was == null) el.removeAttribute('style'); else el.setAttribute('style', was); }
-    };
-  }
-  function keepTrial() {
-    var t = trial, k = keyOf(t.el), now = t.el;
-    dropTrial();
-    try {
-      if (!srcEl(k)) throw new Error('That block is gone. Select another.');
-      if (t.mode === 'style') setStyle(t.el, cssFrom(t.html));
-      else if (t.mode === 'edit') commit({ t: 'text', id: 'text:' + k, k: k, html: aiSanitize(t.html, 'clean') });
-      else now = insertAt(t.el, aiSanitize(t.html, 'section'), t.mode) || t.el;
-      aiCtx = null;                                     // the page changed: rebuild what the AI knows
-      if (!now.isConnected) now = liveEl(k);
-      select(now, true);
-      openDesign();
-      refreshBar('Kept. Undo takes it back.');
-    } catch (e) { trial = { el: t.el, mode: t.mode, text: t.text, msg: e.message }; openDesign(); }
-  }
-  function sameParts(el, html) { if (!aiSameKeys(srcEl(keyOf(el)), html)) throw new Error('That changes which parts can be edited. Keep every data-e as it is, or edit the block around it.'); }
+  function sameParts(el, html) { if (!sameKeys(srcEl(keyOf(el)), html)) throw new Error('That changes which parts can be edited. Keep every data-e as it is, or edit the block around it.'); }
   function codeBox(title, note, value, save, label) {
     var code = h('textarea', { rows: 14, value: value, spellcheck: false, className: 'ed-code', 'aria-label': title });
     modal(title, [h('p', { className: 'ed-note', textContent: note }), code], function () { save(code.value); }, label).classList.add('ed-modal--wide');
-  }
-  function editTrial() {
-    var t = trial;
-    codeBox(t.mode === 'style' ? 'Edit the CSS' : 'Edit the HTML', 'Changes show on the page. Then keep or discard them.', t.html, function (v) {
-      if (!v.trim()) throw new Error('It can’t be empty. Close this and press Discard instead.');
-      if (t.mode === 'edit') sameParts(t.el, aiSanitize(v, 'clean'));
-      t.revert(); t.html = v; t.revert = tryOn(t.el, t.mode, v);
-    }, 'Show it');
   }
   function editHtml(el) {
     syncUnits();
     var k = keyOf(el), words = kindOf(k) === 't', sk = srcEl(k);
     codeBox('Edit HTML', words ? 'What is inside this text.' : 'The whole block. Undo takes a change back.', words ? sk.innerHTML : sk.outerHTML, function (v) {
-      if (words) { v = aiSanitize(v, 'clean'); sameParts(el, v); commit({ t: 'text', id: 'text:' + k, k: k, html: v }); select(liveEl(k), true); }
-      else { v = aiSanitize(v, 'section'); if (!v.trim()) throw new Error('It can’t be empty. Use Delete to remove the block.'); select(insertAt(el, v, 'replace'), true); }
+      if (words) { v = cleanHtml(v, 'clean'); sameParts(el, v); commit({ t: 'text', id: 'text:' + k, k: k, html: v }); select(liveEl(k), true); }
+      else { v = cleanHtml(v, 'section'); if (!v.trim()) throw new Error('It can’t be empty. Use Delete to remove the block.'); select(insertAt(el, v, 'replace'), true); }
     });
-  }
-  function openAiSettings(then) {
-    var body = h('div'), keyIn, modelSel, typed, pid;
-    async function keep() {
-      if (keyIn.isConnected && !serverKey(pid)) await aiSetKey(pid, keyIn.value.trim());
-      var m = typed.value.trim() || modelSel.value;
-      if (m) aiPatch(function (x) { x.models[pid] = m; });
-    }
-    async function draw() {
-      await aiMigrate();
-      pid = aiSettings().provider;
-      var p = AI_PROVIDERS[pid], id = pid, want = aiSettings().models[pid] || p.defaultModel, note = h('p', { className: 'ed-note', role: 'status' });
-      keyIn = h('input', { type: 'password', value: await aiGetKey(pid), placeholder: p.keyHint, autocomplete: 'off', spellcheck: false, on: { change: async function () { await aiSetKey(id, this.value.trim()); delete aiModelCache[id]; models(); } } });
-      modelSel = h('select', { className: 'ed-select', 'data-ai': 'model' }, [h('option', { value: want, textContent: want || 'Picked for you' })]);
-      typed = h('input', { placeholder: 'Or type a model id' });
-      function models() {
-        return aiModels(id).then(function (list) {
-          if (!list.length || id !== pid) return;
-          var pick = want || list[0][0];
-          if (!list.some(function (m) { return m[0] === pick; })) list = list.concat([[pick, pick]]);
-          modelSel.replaceChildren.apply(modelSel, list.map(function (m) { return h('option', { value: m[0], textContent: m[1], selected: m[0] === pick }); }));
-        }).catch(function (e) { note.textContent = 'Could not load the list of models: ' + e.message; });
-      }
-      body.replaceChildren(
-        h('label', { className: 'ed-field' }, [h('span', { textContent: 'AI service' }), h('select', { className: 'ed-select', 'data-ai': 'provider', on: { change: async function () { var next = this.value; await keep(); aiPatch(function (x) { x.provider = next; }); draw(); } } },
-          Object.keys(AI_PROVIDERS).filter(aiHas).map(function (x) { return h('option', { value: x, textContent: AI_PROVIDERS[x].label + (serverKey(x) ? ' (ready to use)' : ''), selected: x === pid }); }))]),
-        serverKey(pid) ? h('p', { className: 'ed-note', textContent: 'Ready to use: this site is already connected to ' + p.label + '.' }) : h('label', { className: 'ed-field' }, [h('span', { textContent: 'Your ' + p.label + ' key' }), keyIn,
-          h('small', { textContent: p.keyHelp + ' Kept encrypted in this browser and sent only to ' + p.label + (relayed(pid) ? ', through this site’s server, which does not keep it.' : '.') })]),
-        h('details', { className: 'ed-group-d' }, [h('summary', { textContent: 'Model' }), h('div', { className: 'ed-field' }, [modelSel, typed, h('small', { textContent: 'Free models have limits. If one stops answering, pick another.' })]), note]));
-      models();
-    }
-    modal('AI settings', [body], async function () {
-      await keep();
-      if (!aiConnected(pid)) throw new Error('Add a key first, or choose a service that is ready to use.');
-      if (then) then(); else if (panel) openDesign();
-    }, then ? 'Connect and go' : 'Done');
-    draw();
   }
 
   // Starter kits: a whole first draft for an empty canvas, picked as-is or adapted by the AI. Inline
   // styles on the blank page's CSS variables (with fallbacks), so they read well on any site, and
-  // t0/i0 keys that Apply renumbers like AI output.
+  // t0/i0 keys that are renumbered when it goes in.
   // ponytail: `handpress blank --kit` reads this array straight out of editor.js, so it stays JSON.
   var STARTERS = /*starters*/[
     { "id": "landing", "name": "Landing page", "about": "Headline, three selling points, a call to action",
@@ -4186,41 +3844,6 @@
     { "id": "bakery", "name": "Bakery (the example site)", "about": "A small shop: welcome, this week, opening hours",
       "html": "<section data-e='i0'><p data-e='t0' style='color:var(--accent,#2f5fd0);font-weight:600'>Since 2011</p><h1 data-e='t0'>Bread, slowly</h1><p data-e='t0' style='font-size:1.2em;color:var(--muted,#6b675f);max-width:36em'>Four loaves, two pastries, one oven. We open at seven and stop when the shelves are empty.</p></section><section data-e='i0'><h2 data-e='t0'>This week</h2><div data-e-list='' style='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px'><article data-e='i0' style='padding:24px;border:1px solid rgba(0,0,0,.12);border-radius:var(--radius,14px)'><h3 data-e='t0'>Country sourdough</h3><p data-e='t0'>Three days, one starter, a dark crust.</p></article><article data-e='i0' style='padding:24px;border:1px solid rgba(0,0,0,.12);border-radius:var(--radius,14px)'><h3 data-e='t0'>Seeded rye</h3><p data-e='t0'>Caraway, linseed and a close crumb.</p></article></div></section><section data-e='i0'><h2 data-e='t0'>Opening hours</h2><ul data-e-list=''><li data-e='t0'>Tuesday to Friday, 7am to 3pm</li><li data-e='t0'>Saturday, 7am to 1pm</li><li data-e='t0'>Sunday and Monday, closed</li></ul></section>" }
   ]/*end*/;
-
-  function cssLines(css) {
-    return Object.keys(css || {}).filter(function (p) { return /^[a-z-]+$/.test(p) && !/^(behavior|-moz-binding)$/.test(p) && !/url\(|expression/i.test(css[p]); }).map(function (p) { return p + ': ' + cleanCss(css[p]) + ';'; }).join('\n');
-  }
-  function cssFrom(text) {
-    var o = {};
-    String(text).split(/;|\n/).forEach(function (l) { var i = l.indexOf(':'), p = l.slice(0, i).trim().toLowerCase(); if (i > 0 && /^[a-z-]+$/.test(p)) o[p] = l.slice(i + 1).trim(); });
-    return o;
-  }
-  async function aiWrite(t, m, inst) {                   // the new HTML (or CSS, for a change of look) for one block
-    await aiMigrate();
-    var sk = srcEl(keyOf(t)), s = aiSettings(), pid = s.provider;
-    if (!sk) throw new Error('That block is gone. Select another.');
-    if (m === 'replace' && ($('form, iframe, script', sk) || sk.matches('form, iframe'))) throw new Error('This holds a form or a player, which AI can’t rebuild. Select a part of it, or choose “Only this”.');
-    if (!s.models[pid] && !AI_PROVIDERS[pid].defaultModel) {
-      var first = (await aiModels(pid))[0];
-      if (first) aiPatch(function (x) { x.models[pid] = first[0]; });
-    }
-    var where = '\nIt sits at: ' + crumbs(t) + '\n\nThe element:\n' + sk.outerHTML.slice(0, 6000);
-    var json = '\nReturn JSON only, in the form {"html": "…"}. Mark editable text elements data-e="t0" (list items data-e="i0").';
-    var ask = {
-      edit: 'Rewrite the content INSIDE the HTML element below. Change only the visible words: keep the element and its child elements, the same classes, and every data-e attribute exactly as it appears.\nInstruction: ' + inst +
-        '\nReturn only the new inner HTML (nothing wrapped around the whole element, no markdown fences).' + where,
-      replace: 'Redesign the HTML element below. Write its complete replacement: one or more top-level elements that take its place, same purpose unless told otherwise.\nInstruction: ' + inst + json + where,
-      in: 'Write new HTML to put INSIDE the element below, after what it already contains (if anything): one or more top-level elements that are direct children of it.\nInstruction: ' + inst + json + where,
-      style: 'Change only the look of the HTML element below, with inline CSS on that one element. Its content and children stay as they are. Prefer the site’s custom properties (var(--…)); keep it responsive.\nInstruction: ' + inst +
-        '\nReturn JSON only, in the form {"css": {"background-color": "…", "padding": "…"}}: just the properties to change; an empty string removes one.\nIts computed colours: text ' + getComputedStyle(t).color + ', background ' + getComputedStyle(t).backgroundColor + where,
-      after: 'Write new HTML to insert right AFTER the element below, as its sibling: one or more top-level elements that fit there.\nInstruction: ' + inst + json + where
-    }[m];
-    var out = await aiAsk(buildDesignContext(), ask, { json: m !== 'edit', maxTokens: m === 'edit' ? 4000 : 12000 });
-    var html = m === 'style' ? cssLines(out && out.css) : m === 'edit' ? aiSanitize(out, 'text') : aiSanitize(out && out.html, 'section');
-    if (!html || !html.trim()) throw new Error('The AI sent back nothing. Try again.');
-    if (m === 'edit' && !aiSameKeys(sk, html)) throw new Error('That would have changed more than the words, so nothing was changed. Try again, or choose “Everything inside”.');
-    return html;
-  }
 
   // A new, empty page: this page's <head> and shared blocks (header, footer) around an empty canvas
   // that the AI (or + / paste) fills. A draft in this browser until it is published with Save.
@@ -4357,6 +3980,7 @@
     '.ed-swatches{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ed-swatches button[data-v],.ed-swatches input[type=color]{width:28px;height:28px;padding:0;border-radius:6px;border:1px solid var(--ed-line);cursor:pointer}.ed-swatches [aria-pressed=true]{outline:2px solid var(--ed-gold);outline-offset:2px}.ed-none{font:12px system-ui,sans-serif;padding:5px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}',
     '.ed-ov [hidden],.ed-item [hidden],.ed-item[hidden]{display:none!important}',
     ':is(.ed-shell,.ed-modal,.ed-drawer,.ed-menu,.ed-item) :focus-visible{outline:2px solid var(--ed-gold);outline-offset:1px}',
+    '.ed-needs-agent{display:none!important}',
     '.ed-ai-run{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}',
     '.ed-on [data-e-canvas]:empty{display:grid;place-items:center;min-height:55vh;margin:16px;border:2px dashed var(--ed-gold);border-radius:12px;cursor:pointer;background:rgba(190,222,255,.15)}',
     '.ed-on [data-e-canvas]:empty::before{content:"Empty canvas \\2014  click to add its first section";font:16px system-ui,sans-serif;color:#0a5fb8}',
@@ -4378,7 +4002,7 @@
     '.ed-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 10px}.ed-numbox{display:flex;align-items:center;border:1px solid var(--ed-line);border-radius:6px;background:#fff;min-width:0}.ed-numbox span{flex:none;width:46px;padding:0 0 0 8px;font-size:12px;color:#666;cursor:ew-resize;user-select:none;touch-action:none}.ed-numbox .ed-num{flex:1;width:100%;min-width:0;border:0;background:none;text-align:right}.ed-numbox:focus-within{border-color:var(--ed-gold)}',
     '.ed-chips{display:flex;flex-wrap:wrap;gap:6px}.ed-chips button{margin:0;font:12px/1.2 system-ui,sans-serif;padding:6px 9px;border:1px solid var(--ed-line);border-radius:99px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-chips button:hover{border-color:var(--ed-gold)}',
     '.ed-askai{display:grid;gap:8px;margin:0 0 12px;padding:10px;border-radius:10px;background:#eef5ff}.ed-askai strong{display:flex;gap:6px;align-items:center;font-size:13px}.ed-askai textarea{font:13px/1.4 system-ui,sans-serif;width:100%;min-height:0;box-sizing:border-box;padding:7px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);resize:vertical}.ed-askai .ed-seg{margin:0}.ed-askai .ed-seg button{flex:1 0 auto;font-size:12px;padding:6px 7px}.ed-askai>.ed-btn{justify-self:start}.ed-askai .ed-ai-run{margin:0}.ed-askai p{margin:0}.ed-ask-end{display:flex;justify-content:space-between;align-items:center;gap:8px}.ed-ask-said{font-size:13px;overflow-wrap:anywhere}.ed-ask-err{color:#a3261b;font-size:13px}.ed-askai ol{margin:0;padding-left:18px;font-size:13px}.ed-askai li{margin:0 0 4px}.ed-textlink{justify-self:start;margin:0;padding:2px 0;border:0;background:none;color:#0a5fb8;font:12px/1.4 system-ui,sans-serif;text-align:left;text-decoration:underline;cursor:pointer}.ed-textlink[hidden]{display:none}',
-    '.ed-away{display:none!important}.ed-try{outline:2px dashed var(--ed-gold)!important;outline-offset:3px}.ed-code{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;resize:vertical}',
+    '.ed-code{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;resize:vertical}',
     '.ed-modal--wide{width:min(960px,calc(100vw - 32px))}.ed-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;max-height:62vh;overflow:auto;padding:2px}.ed-pick{display:grid;gap:8px;align-content:start;margin:0;padding:8px;border:1px solid var(--ed-line);border-radius:10px;background:#fff;color:var(--ed-ink);font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pick:hover,.ed-pick:focus-visible{border-color:var(--ed-gold);box-shadow:0 0 0 1px var(--ed-gold);outline:0}',
     '.ed-thumb{position:relative;display:block;height:120px;overflow:hidden;border-radius:6px;background:var(--ed-thumb,#f5f5f5);pointer-events:none}.ed-thumb--ai{display:grid;place-items:center;color:var(--ed-gold)}.ed-thumb__in{position:absolute;left:0;top:0;width:1200px;transform:scale(var(--s,.17));transform-origin:0 0;text-align:left}.ed-thumb__in [data-e-box]:empty,.ed-thumb__in div:empty:not([aria-hidden]){min-height:340px;border:6px dashed #9bbbe0;border-radius:24px}',
     // the workspace, in the window

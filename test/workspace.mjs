@@ -15,14 +15,9 @@ await ctx.addInitScript(() => {
   if (origin === 'null') return;                         // the locked frame of a version not live yet
   let hooks;                                          // the example's own hooks, plus the two this test needs
   Object.defineProperty(window, 'EDITOR_HOOKS', { get: () => hooks, set: v => { hooks = { ...v, forms: {}, newPage: d => d.body.setAttribute('data-new', '') }; } });
-  localStorage['ed-ai'] ||= JSON.stringify({ provider: 'openrouter', models: { openrouter: 't/free' } });
 });
-let asked = '', reply = {};
-await ctx.route('https://openrouter.ai/**', r => {
-  if (/models/.test(r.request().url())) return r.fulfill({ json: { data: [{ id: 't/free', name: 'T', pricing: { prompt: '0', completion: '0' } }] } });
-  asked = JSON.parse(r.request().postData()).messages[1].content;
-  return r.fulfill({ json: { choices: [{ message: { role: 'assistant', content: JSON.stringify(reply) } }] } });
-});
+// a stand-in for the helper's page: it keeps what the editor sends it
+await ctx.route('http://127.0.0.1:4117/**', r => r.fulfill({ contentType: 'text/html', body: `<p>Agent</p><script>got = []; addEventListener('message', e => got.push(e.data)); parent.postMessage({ handpress: 1, type: 'ready' }, '*')</script>` }));
 const page = await ctx.newPage(), errors = [];
 page.setDefaultTimeout(8000);
 page.on('pageerror', e => errors.push(e.message));
@@ -63,35 +58,31 @@ await f.locator('.ed-plus button').click();
 await shot('sections');
 await pick('Empty section');
 assert.equal(await f.locator('main > section').nth(1).locator('[data-e-box]').count(), 1);
-await page.locator('.ed-askai textarea').fill('three facts');
-reply = { html: '<h2>Filled by AI</h2><p>One fact.</p><script>alert(1)</script>' };
-await page.locator('.ed-askai .ed-btn').click();
-await page.locator('.ed-modal input[type=password]').fill('k');     // asked for once
-await page.locator('.ed-modal button', { hasText: 'Connect and go' }).click();
-const apply = () => page.locator('.ed-askai button', { hasText: /^Keep$/ }).click();
-await apply();
-const filled = f.locator('h2', { hasText: 'Filled by AI' });
-assert.match(asked, /three facts/); assert.equal(await filled.count(), 1); assert.equal(await f.locator('[data-e-box] script').count(), 0);
-
-// AI on this block only: its look changes, its content stays, and only plain CSS gets through
-const around = async h => { await h.click(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); };
-await around(filled);
-await page.locator('.ed-askai button', { hasText: 'Only this' }).click();
-await page.locator('.ed-askai textarea').fill('dark');
-reply = { css: { 'background-color': 'rgb(20, 10, 5)', behavior: 'url(x)' } };
-await page.locator('.ed-askai .ed-btn').click(); await apply();
-const style = await f.locator('[data-e]:has(> h2:text("Filled by AI"))').first().getAttribute('style');
-assert.match(style, /rgb\(20, 10, 5\)/); assert.doesNotMatch(style, /behavior/);
-// and on everything inside it
-await around(filled);
-await page.locator('.ed-askai button', { hasText: 'Everything inside' }).click();
-await page.locator('.ed-askai textarea').fill('new');
-reply = { html: '<div><h2>Redesigned</h2><p>Text</p></div>' };
-await page.locator('.ed-askai .ed-btn').click(); await apply();
-assert.equal(await filled.count(), 0);
+// AI: each request goes to the Agent, with what is selected and how much may change
+const sent = async text => { let m; for (let i = 0; i < 60 && !m; i++) { await page.waitForTimeout(100); m = await page.frames().find(x => /:4117/.test(x.url()))?.evaluate(t => got.find(g => g.text === t), text).catch(() => null); } assert.ok(m, 'sent: ' + text); return m; };
+const askAi = async (text, mode, go) => {
+  if (mode) await page.locator('.ed-askai button', { hasText: mode }).click();
+  await page.locator('.ed-askai textarea').fill(text); await page.locator('.ed-askai .ed-btn', { hasText: go || 'Go' }).click();
+  const m = await sent(text); await page.locator('.ed-agent button', { hasText: 'Close' }).click(); return m;
+};
+let m = await askAi('three facts', null, 'Fill');
+assert.match(m.task, /Add this inside the selected element/);
+assert.equal(m.selection.key, await f.locator('main > section').nth(1).locator('[data-e-box]').getAttribute('data-e'));
+await f.locator('main h1').click();
+m = await askAi('kinder', 'Its words'); assert.match(m.task, /only the words/); assert.equal(m.selection.name, 'Heading: Bread, slowly');
+m = await askAi('darker', 'Its look'); assert.match(m.task, /only how the selected element itself looks/);
+await f.locator('main h1').click(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+m = await askAi('two columns', 'Everything inside'); assert.match(m.task, /everything inside it, and nothing outside/); assert.notEqual(m.selection.name, 'Heading: Bread, slowly');
+m = await askAi('a map', 'Add below'); assert.match(m.task, /directly after the selected one/);
+assert.equal(await page.locator('.ed-bar button', { hasText: /^Save/ }).innerText(), 'Save (1)', 'asking changes nothing by itself');
+console.log('empty section, AI requests go to the Agent ok');
+// the box, by hand
+await f.locator('main > section').nth(1).locator('[data-e-box]').click();
+await page.locator('.ed-drawer button, .ed-right button', { hasText: 'Edit HTML' }).first().click();
+const code = page.locator('.ed-code'); await code.fill((await code.inputValue()).replace(/>[^<]*<\/(\w+)>\s*$/, '><div data-e="i900"><h2 data-e="t900">Redesigned</h2><p data-e="t901">Text</p></div></$1>'));
+await page.locator('.ed-modal button', { hasText: 'Apply' }).click();
 const title = f.locator('h2', { hasText: 'Redesigned' });
 assert.equal(await title.count(), 1);
-console.log('empty section, fill, only this, everything inside ok');
 
 // the text tool; every pause in typing is an undo step, and undo keeps what came before
 await tool('Text');
@@ -114,7 +105,7 @@ await page.locator('.ed-layer[aria-selected=true] .ed-layer__name').dblclick();
 await page.keyboard.type('My title'); await page.keyboard.press('Enter');
 const row = page.locator('.ed-layer', { hasText: 'My title' });
 await row.hover(); await row.locator('.ed-eye').click(); assert.equal(await title.isVisible(), false);
-await row.locator('.ed-eye').click(); assert.equal(await title.isVisible(), true);
+await row.locator('.ed-eye').click(); await title.waitFor();
 
 // a block from the list lands where it is dropped; then free moving with the mouse and the arrows
 await tab('Add');

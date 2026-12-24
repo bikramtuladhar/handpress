@@ -69,13 +69,11 @@ blocks and whole sections (<main> is keyed as a list), including across pages; r
 change YouTube embeds (iframe .../embed/ID or [data-yt-id]) and audio (<audio>, [data-audio]);
 edit <select> options; edit page meta; edit the data file as a form; edit any block's
 HTML; ask AI about the selected block in the side panel (style = only its look, replace = everything
-inside, edit = only the words, data-e keys checked and preserved, in = add inside, after = add below).
-The answer is tried on the page, then kept as one op, retried or discarded.
-The AI is given the page's CSS rules and HTML outline. Free models through OpenRouter (opencode Zen
-is built in but hidden: it sends no CORS headers), model chosen in AI settings, called directly from the browser; the owner's key is
-stored in localStorage encrypted with a non-extractable AES-GCM key kept in IndexedDB, and sent
-only to that provider. Generated HTML is sanitized and committed as an ordinary op (after | in |
-replace | text), so it undoes, drafts and saves like any typed change.
+inside, edit = only the words, in = add inside, after = add below).
+AI is the Agent panel, for AGENT_OWNER only and only with the Worker: the owner's own Claude Code, Codex or
+opencode (free models), run in Linux in the browser through `npx handpress agent <site>` on the owner's
+computer. No API keys, no relay in the Worker. The result shows on the canvas, then Save, Edit it first or
+Discard. Other editors and the PHP back end have no AI.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
 admin.html; a file sent without a sha must not exist). With the Worker, a new page is a draft in the browser (shown by GET /api/draft) until Save publishes it; PHP commits it at once. "New page" copies the head and global blocks
 around <main data-e-canvas>, an empty canvas filled with the AI, sections or a starter kit (STARTERS in
@@ -96,8 +94,7 @@ animates; syncUnit(sourceEl, liveEl) to keep an attribute in step with edited te
 null); dataRegions [[selector, file, path, label]] for on-page handles on lists drawn from data;
 dataChanged(path, obj) to redraw from unsaved data; blocks [[label, html]] for "+ New"; fonts
 [[label, css]] for Style; guide {page: [[tip, selector]]} for the per-page Guide; ai
-{context: brand-voice notes, provider: 'openrouter'|'opencode', model: that provider's default model
-id, actions: [[label, instruction]]} for the AI assistant.
+{context: brand-voice notes, actions: [[label, instruction]]} for the Agent.
 Uploads (uploadDir): jpg png webp gif svg mp3 m4a ogg.
 
 ## Links
