@@ -37,7 +37,7 @@ export const site = (cfg = {}) => ({
   globalBlocks: cfg.globalBlocks || [],
   forceVisible: cfg.forceVisible || '',
   newPages: !!cfg.newPages,
-  agentCommand: cfg.agentCommand || '',                // how the owner starts the Agent panel's helper, if not npx handpress agent
+  agentCommand: cfg.agentCommand || '',                // how the owner starts the Agent panel's helper, if not npx handpress@latest connect
   textPages: cfg.textPages || []                       // generated pages (translations): words only
 });
 

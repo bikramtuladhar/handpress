@@ -32,7 +32,7 @@ const swap = async (p, a, b) => { const t = await disk(p); assert.ok(t.includes(
 }
 await page.goto(BASE + '/'); await ready();
 await bar.getByRole('button', { name: /^Agent/ }).click();
-await agent.getByText(/^npx handpress agent (install )?http/).first().waitFor(); assert.equal(await agent.locator('.ed-agent-cmd').first().textContent(), `npx handpress agent ${process.platform === 'darwin' ? 'install ' : ''}${BASE}`); await shot('1-no-helper');
+await agent.getByText(/^npx handpress@latest connect http/).first().waitFor(); assert.equal(await agent.locator('.ed-agent-cmd').first().textContent(), `npx handpress@latest connect ${BASE}`); await shot('1-no-helper');
 await helper(BASE);
 await btn('Connect').click(); await page.frameLocator('.ed-agent-frame').getByText('Which tool do you want').waitFor({ timeout: 40000 }); assert.match(await page.frameLocator('.ed-agent-frame').locator('main').innerText(), /independent open-source project/);
 await until('the site in Linux', () => disk('AGENTS.md'));

@@ -238,4 +238,12 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
   assert.deepEqual(await t.start(), ['--continue']);
 }
 
+{ // connect, in the words of agent
+  const { connectArgs: c } = await import('./src/agent/service.mjs'), u = 'https://a.example';
+  assert.deepEqual(c('connect', [u, '--allow=g.example'], 'darwin'), ['install', u, '--allow=g.example']);
+  assert.deepEqual(c('connect', [u, '--once'], 'darwin'), [u]);
+  assert.deepEqual(c('connect', [u], 'linux'), [u]);
+  assert.deepEqual(c('connect', ['status'], 'darwin'), ['status']);
+  assert.deepEqual(c('disconnect', [], 'darwin'), ['uninstall']);
+}
 console.log('ok');

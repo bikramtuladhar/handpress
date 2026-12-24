@@ -187,7 +187,7 @@ npx handpress install ./public      # writes the new editor files; then deploy
 ```
 
 If you use the Agent, update its helper too: press **Update** in the Agent panel, or run
-`npx handpress@latest agent install https://your-site` again. The site and the helper should be the same version.
+`npx handpress@latest connect https://your-site` again. The site and the helper should be the same version.
 
 ## Components
 
@@ -254,8 +254,8 @@ back end, have the editor without AI.
 | [opencode](https://opencode.ai) | Your own opencode account, or your own key for another provider | 78 MB | About a minute to start, then slower than the others |
 
 1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
-2. On the owner's Mac, run `npx handpress agent install https://your-site` once. It starts by itself at login.
-   On other computers, run `npx handpress agent https://your-site` and leave it running.
+2. On the owner's Mac, run `npx handpress@latest connect https://your-site` once. It starts by itself at login
+   (add `--once` to run it only this time). On other computers, run the same command and leave it running.
 3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, choose a tool, and sign in
    on the tool's own screen. The browser keeps the tool and the sign-in.
 
@@ -287,7 +287,8 @@ helper in another way. If your company has its own gateway for Claude Code, name
 `--allow=gateway.example.com`.
 
 When there is a newer version, the panel offers **Update**: it is downloaded from this repository, tried, and only then
-used. `agent status` says whether the helper runs, `agent uninstall` removes it. All of it is in `~/.handpress` and one
+used. `npx handpress@latest connect status` says whether the helper runs, `npx handpress@latest disconnect` removes it. (Before
+0.23.0 these were `agent install`, `agent status` and `agent uninstall`; they still work.) All of it is in `~/.handpress` and one
 file in `~/Library/LaunchAgents`.
 
 What keeps it safe:
