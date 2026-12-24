@@ -81,13 +81,13 @@ export function service({ dir = path.join(os.homedir(), '.handpress/agent'), pli
     await sh('launchctl', ['bootout', target]);
     for (let i = 0; i < 50 && !(await sh('launchctl', ['print', target])).code; i++) await wait(100);
   };
-  async function install(sites, say = console.log) {
+  async function install(sites, say = console.log, allow = []) {
     if (process.platform !== 'darwin') throw new Error('Starting at login works on a Mac only. Here, run: handpress agent ' + sites.join(' '));
     const origins = [...new Set([...(settings()?.sites || []), ...sites.map(originOf)])];
     const now = await running();
     if (now && !now.service) throw new Error(`A helper is already running, probably in a Terminal window. Stop it there with Ctrl+C, then run this again.`);
     fs.mkdirSync(path.join(dir, 'versions'), { recursive: true, mode: 0o700 }); fs.mkdirSync(plists, { recursive: true });
-    fs.writeFileSync(conf, JSON.stringify({ sites: origins, ref: branch() === 'HEAD' ? settings()?.ref || 'HEAD' : branch(), node: process.execPath, npm: npm(), port, label, plists, remote }, null, 2) + '\n', { mode: 0o600 });
+    fs.writeFileSync(conf, JSON.stringify({ sites: origins, allow: [...new Set([...(settings()?.allow || []), ...allow])], ref: branch() === 'HEAD' ? settings()?.ref || 'HEAD' : branch(), node: process.execPath, npm: npm(), port, label, plists, remote }, null, 2) + '\n', { mode: 0o600 });
     say('Downloading Handpress…');
     const to = await latest(); await take(to);
     const q = s => `'${s.replace(/'/g, `'\\''`)}'`, x = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -143,7 +143,7 @@ exit 1
     };
     try { if (fs.statSync(log).size > 1e6) fs.truncateSync(log); } catch { /* no log yet */ }
     const say = t => console.log(new Date().toISOString().slice(0, 19).replace('T', ' '), t);
-    for (let told = false; ; await wait(5000)) try { await relay({ sites: s.sites, port, update, log: say }); return say(`Handpress ${version} is ready for ${s.sites.join(', ')}`); }
+    for (let told = false; ; await wait(5000)) try { await relay({ sites: s.sites, allow: s.allow, port, update, log: say }); return say(`Handpress ${version} is ready for ${s.sites.join(', ')}`); }
       catch (e) { if (!told) say(e.code === 'EADDRINUSE' ? `Port ${port} is in use, probably by a helper in a Terminal window. Waiting for it to stop.` : `Not started yet: ${e.message}`); told = true; }
   }
   return { install, status, uninstall, run, running, latest, take, dir, plist };
@@ -154,6 +154,6 @@ export const serviceAt = dir => { const s = json(path.join(dir, 'agent.json')); 
 export async function check() {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const r = await relay({ sites: ['https://example.com'], port });
-  for (const p of ['/', '/panel.js', '/tools.js', '/parse5/index.js', '/vm/web.mjs', '/alpine.erofs', '/version']) if (!(await fetch(`http://127.0.0.1:${port}${p}`)).ok) throw new Error('missing ' + p);
+  for (const p of ['/', '/panel.js', '/tools.js', '/parse5/index.js', '/vm/web.mjs', '/xterm/lib/xterm.mjs', '/alpine.erofs', '/version']) if (!(await fetch(`http://127.0.0.1:${port}${p}`)).ok) throw new Error('missing ' + p);
   r.close();
 }

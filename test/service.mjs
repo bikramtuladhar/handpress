@@ -53,7 +53,9 @@ try {
   ctx = await chromium.launchPersistentContext(PROFILE, { channel: 'chrome', viewport: { width: 460, height: 800 } });
   const page = await ctx.newPage(); await page.goto(SITE); const vm = page.frameLocator('iframe');
   const pick = vm.locator('.list .open', { hasText: 'opencode' }), box = vm.locator('textarea');
-  await pick.or(box).first().waitFor({ timeout: 60000 }); if (await pick.isVisible()) await pick.click();
+  const mine = vm.getByRole('button', { name: 'This is for my own use' });
+  await pick.or(box).or(mine).first().waitFor({ timeout: 60000 }); if (await pick.isVisible()) await pick.click();
+  await mine.or(box).first().waitFor(); if (await mine.isVisible()) await mine.click();
   await box.waitFor({ timeout: 120000 }); await vm.getByText('Handpress 1.0.1 is ready.').waitFor(); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/service-update.png' });
   await vm.getByRole('button', { name: 'Update' }).click(); await vm.getByText('Updating.').waitFor();
   assert.equal((await until(async () => { const v = await s.running(); return v?.version === '1.0.1' && v; }, 90000)).commit, V[1].commit);

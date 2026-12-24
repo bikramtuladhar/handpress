@@ -1,6 +1,6 @@
 {
   "name": "handpress",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "description": "Edit your hand-written static site in place, in the browser. Saves are git commits.",
   "type": "module",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "wrangler": "^4.0.0"
   },
   "dependencies": {
+    "@xterm/xterm": "6.0.0",
     "parse5": "^8.0.0",
     "unkernel": "0.3.0-261211-8c60aa6",
     "ws": "8.23.4"

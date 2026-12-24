@@ -133,6 +133,7 @@ await page.locator('.ed-agent button', { hasText: 'Connect' }).click();
 const vm = page.frameLocator('.ed-agent-frame');
 await vm.locator('textarea').waitFor({ timeout: +process.env.FIRST || 90000 });
 if (await vm.getByRole('button', { name: 'New chat' }).isVisible()) await vm.getByRole('button', { name: 'New chat' }).click();      // left by the last run
+if (await vm.getByRole('button', { name: 'Send to Claude' }).isVisible()) await vm.getByRole('button', { name: 'Change the site' }).click();
 await vm.getByText('Claude also gets your 1 unsaved edit.').waitFor();
 await vm.getByText('Looking at: Home').waitFor();
 await vm.getByText('Selected: Text: Since 2011 Mine.').waitFor();

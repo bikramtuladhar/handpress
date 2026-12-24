@@ -133,11 +133,20 @@ const has = async t => !(await run('test', ['-x', `${t.bin}/${t.main}`])).exitCo
 const picker = () => h('label', { className: 'tool' }, ['Works with', h('select', { onchange: e => use(e.target.value) }, Object.values(tools).map(t => h('option', { value: t.id, selected: t === tool }, t.name)))]);
 function choose() {                                        // the first time
   show([h('h2', {}, 'Who should do the work?'), h('ul', { className: 'list' }, Object.values(tools).map(t => h('li', {}, [h('button', { className: 'open', onclick: () => use(t.id) },
-    [h('b', {}, t.name), h('span', { className: 'note' }, `${t.plan} · ${t.size} MB, downloaded once`)])]))), h('p', { className: 'note' }, 'No API key is used. You can change this at any time.')]);
+    [h('b', {}, t.name), h('span', { className: 'note' }, `${t.plan} · ${t.size} MB, downloaded once`)])]))), h('p', { className: 'note' }, 'You can change this at any time.'), about()]);
+}
+// Whose programs these are.
+const about = () => h('p', { className: 'note' }, ['Handpress is an independent open-source project, not made or endorsed by Anthropic, OpenAI or opencode. Each tool is its maker’s own program, unmodified, used under its maker’s terms: ',
+  Object.values(tools).flatMap((t, i) => [i ? ', ' : '', h('a', { href: t.legal, target: '_blank', rel: 'noopener' }, t.name)]), '. AI can be wrong: check what it made before you save it.']);
+function notice() {                                        // shown once, before the tool is used
+  const { id } = tool;
+  show([h('h2', {}, `Before you use ${tool.name}`), tool.notice.map(t => h('p', {}, t)), h('p', {}, [h('a', { href: tool.legal, target: '_blank', rel: 'noopener' }, `Read ${tool.name}’s terms`)]),
+    h('p', { className: 'acts' }, [h('button', { className: 'main', onclick: () => { store('read:' + id, '1'); use(id); } }, 'This is for my own use')]), picker()]);
 }
 async function use(id) {
   if (tool && tool.id !== id) tool.rest?.();
   tool = tools[id]; store('tool', id);
+  if (tool.notice && !store('read:' + id)) return notice();
   try {
     show([h('p', { role: 'status' }, `Starting ${tool.name}…`)]);
     if (!(await has(tool))) await install();
@@ -208,8 +217,9 @@ chmod 755 ${t.main}`], { pty: false, user: 'root' });
 /* ---------------------------------------------------------------- the owner's own sign-in, in the tool itself */
 function signIn(note) {
   badge('');
-  const device = tool.signIn === 'device', go = h('button', { className: 'main', onclick: () => device ? withDevice() : withCode() }, device ? 'Sign in with ChatGPT' : 'Sign in with Claude');
-  show([note && h('p', { className: 'err', role: 'alert' }, note), h('p', {}, `Sign in once in this browser. It uses ${tool.plan.replace('Your', 'your')}, not an API key.`), h('p', { className: 'acts' }, [go]), picker()]);
+  const device = tool.signIn === 'device', go = h('button', { className: 'main', onclick: () => device ? withDevice() : ownScreen() }, device ? 'Sign in to Codex' : `Open ${tool.name}’s sign-in`);
+  show([note && h('p', { className: 'err', role: 'alert' }, note), h('p', {}, device ? 'Sign in once in this browser, with your own ChatGPT plan.' : `Sign in once in this browser, on ${tool.name}’s own screen: with your Claude subscription, a Console account or a cloud provider.`),
+    h('p', { className: 'acts' }, [go, device ? null : h('button', { onclick: otherWays }, 'API key and other ways')]), h('p', { className: 'note' }, 'Use only an account that is yours, and do not let others work through it.'), about(), picker()]);
   // Codex shows a code to type on OpenAI's page, and waits there until that is done.
   async function withDevice() {
     go.disabled = true; go.textContent = 'Opening…';
@@ -230,36 +240,64 @@ function signIn(note) {
       signIn('Not signed in. ' + (seen.trim().split('\n').at(-1) || '').slice(0, 200));
     } catch (e) { signIn(e.message); }
   }
-  // Claude's page shows a code to paste here.
-  async function withCode() {
-    go.disabled = true; go.textContent = 'Opening…';
-    try {
-      const p = await vm.spawn('claude', ['auth', 'login', '--claudeai'], { pty: false, env: tool.vars });
-      let seen = '', heard = () => {};
-      const listen = o => o.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write(t) { seen += t; heard(); } })).catch(() => {});
-      listen(p.stdout); listen(p.stderr);
-      const until = (find, ms) => Promise.race([new Promise(ok => { heard = () => { const r = find(); if (r) ok(r); }; heard(); }), p.ended.then(() => null), new Promise(ok => setTimeout(ok, ms, null))]);
-      const url = await until(() => /https:\/\/[a-z.]*claude\.(?:ai|com)\/\S+(?=\s)/.exec(seen)?.[0], 30000);
-      if (!url) { p.kill('SIGTERM'); return signIn('Claude Code gave no sign-in link. Check your connection and try again.'); }
-      const stdin = p.stdin.getWriter(), err = h('p', { className: 'err', role: 'alert' });
-      const code = h('input', { type: 'text', autocomplete: 'off', spellcheck: false });
-      const send = h('button', { className: 'main', onclick: async () => {
-        if (!code.value.trim()) return code.focus();
-        send.disabled = true; send.textContent = 'Checking…'; err.textContent = '';
-        seen = '';
-        await stdin.write(bytes.encode(code.value.trim() + '\n')); code.value = '';
-        const said = await until(() => /\S[^\n]*(?=\n)/.exec(seen)?.[0], 30000);     // it says what is wrong and waits for another
-        await Promise.race([p.ended, new Promise(ok => setTimeout(ok, 3000))]);
-        if (await tool.signedIn().catch(() => false)) { await keep(); return ready('Signed in. This browser remembers it.'); }
-        if (await Promise.race([p.ended, 0])) return signIn(said || 'That code did not work. Start again for a new one.');
-        err.textContent = said || 'No answer yet. Try the code again, or cancel and start over.';
-        send.disabled = false; send.textContent = 'Finish signing in'; code.focus();
-      } }, 'Finish signing in');
-      show([h('ol', {}, [h('li', {}, [h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open Claude’s sign-in page'), ' and allow Claude Code.']), h('li', {}, 'Copy the code it shows you.')]),
-        h('label', {}, ['Paste the code here', code]), err, h('p', { className: 'acts' }, [send, h('button', { onclick: () => { p.kill('SIGTERM'); signIn(); } }, 'Cancel')]),
-        h('p', { className: 'note' }, 'The code goes to Claude Code in this browser. Your website never sees it.')]);
-    } catch (e) { signIn(e.message); }
-  }
+}
+// Claude Code's own sign-in screen, in a terminal: whatever is typed there goes to Claude Code and to nothing else.
+async function ownScreen() {
+  show([h('p', { role: 'status' }, `Opening ${tool.name}…`)]);
+  let p, term, timer, over = false;
+  const close = () => { over = true; clearInterval(timer); size?.disconnect(); p?.kill('SIGTERM'); term?.dispose(); };
+  let size;
+  try {
+    const [{ Terminal }, before] = await Promise.all([import('/xterm/lib/xterm.mjs'), tool.mark()]);
+    const box = h('div', { className: 'term' }), page = h('p', { className: 'acts', hidden: true }), said = h('p', { className: 'note', role: 'status' });
+    const web = u => { try { return new URL(u).protocol === 'https:' ? u : ''; } catch { return ''; } };
+    const finish = async () => { if (over || !(await tool.signedIn().catch(() => false)) || over) return false; close(); await keep(); await ready('Signed in. This browser remembers it.'); return true; };
+    show([h('p', {}, `This is ${tool.name} itself. Choose with the arrow keys and Enter.`), box, page,
+      h('p', { className: 'note' }, 'If it asks for a code from the web page, click in the dark box, paste the code and press Enter. It goes straight to Claude Code; Handpress keeps nothing of it.'), said,
+      h('p', { className: 'acts' }, [h('button', { onclick: async () => { said.textContent = 'Checking…'; if (!(await finish()) && !over) said.textContent = `${tool.name} is not signed in yet.`; } }, 'I have signed in'), h('button', { onclick: () => { close(); signIn(); } }, 'Cancel')])]);
+    term = new Terminal({ fontSize: 12, fontFamily: 'ui-monospace, Menlo, monospace', rows: 24, cols: 46, scrollback: 500, screenReaderMode: true, theme: { background: '#1e1e1e' },
+      linkHandler: { activate: (_, u) => { if (web(u)) open(u, '_blank', 'noopener'); } } });
+    term.open(box);
+    const fit = () => { const w = box.querySelector('.xterm-screen').offsetWidth / term.cols; if (w && !over) term.resize(Math.max(30, Math.floor((box.clientWidth - 16) / w)), 24); };
+    fit();
+    // It offers to copy its sign-in address; a terminal does that for the program it shows.
+    term.parser.registerOscHandler(52, d => { const t = d.split(';')[1]; if (t && t !== '?') try { navigator.clipboard.writeText(text.decode(Uint8Array.from(atob(t), c => c.charCodeAt(0)))).catch(() => {}); } catch { /* not text */ } return true; });
+    // The address as a link too, since it is long and breaks over many lines.
+    term.parser.registerOscHandler(8, d => {
+      const u = web(d.slice(d.indexOf(';') + 1));
+      if (u && /^https:\/\/([a-z]+\.)?claude\.(ai|com)\/.*oauth/.test(u)) { page.hidden = false; page.replaceChildren(h('a', { className: 'btn main', href: u, target: '_blank', rel: 'noopener' }, 'Open the sign-in page')); }
+      return false;
+    });
+    await run('mkdir', ['-p', '/data/owner/sign-in']);
+    p = await vm.spawn('claude', tool.login, { cwd: '/data/owner/sign-in', env: { ...tool.vars, TERM: 'xterm-256color', COLORTERM: 'truecolor', FORCE_HYPERLINK: '1' }, cols: term.cols, rows: term.rows });
+    if (over) return p.kill('SIGTERM');
+    term.onData(d => { p.write(d); }); term.onResize(({ cols, rows }) => p.resize(cols, rows));
+    size = new ResizeObserver(fit); size.observe(box); term.focus();
+    p.output.pipeTo(new WritableStream({ write: b => over ? undefined : new Promise(ok => term.write(b, ok)) })).catch(() => {});
+    let looking = false, last = before;
+    timer = setInterval(async () => { if (looking || over) return; looking = true; try { const now = await tool.mark(); if (now !== last) { last = now; await finish(); } } catch { /* look again */ } finally { looking = false; } }, 2000);
+    await p.ended;
+    if (!over && !(await finish()) && !over) { close(); signIn(`${tool.name} closed before you were signed in.`); }
+  } catch (e) { close(); signIn(e.message); }
+}
+// What its screen has no line for: an API key, Microsoft Foundry, and the key file Google Cloud asks for.
+function otherWays() {
+  const field = (label, type = 'text') => { const i = h('input', { type, autocomplete: 'off', spellcheck: false }); return [i, h('label', {}, [label, i])]; };
+  const [key, keyRow] = field('Anthropic API key', 'password'), [name, nameRow] = field('Foundry resource name'), [fkey, fkeyRow] = field('Foundry API key', 'password');
+  const err = h('p', { className: 'err', role: 'alert' });
+  const save = env => async () => {
+    err.textContent = '';
+    if (Object.values(env()).some(v => !v)) { err.textContent = 'Fill in the fields first.'; return; }
+    try { await tool.setEnv(env()); for (const i of [key, fkey]) i.value = ''; if (!(await tool.signedIn())) throw new Error(`${tool.name} did not accept that.`); await keep(); await ready('Saved. This browser remembers it.'); } catch (e) { err.textContent = e.message; }
+  };
+  const file = h('input', { type: 'file', accept: '.json', onchange: async () => {
+    const p = await vm.spawn('sh', ['-c', 'umask 077; cat > /data/owner/google-key.json'], { pty: false }); p.stdout.cancel(); p.stderr.cancel();
+    await file.files[0].stream().pipeTo(p.stdin); await p.ended; await keep(); put.textContent = `Ready. In ${tool.name}’s sign-in choose 3rd-party platform, then Google, and give this path: /data/owner/google-key.json`;
+  } }), put = h('p', { className: 'note', role: 'status' });
+  show([h('p', { className: 'acts' }, [h('button', { onclick: () => signIn() }, 'Back')]), h('h2', {}, 'Other ways to sign in'), h('p', { className: 'note' }, `These are saved in ${tool.name}’s own settings, in this browser only. Use only keys that are yours. They are billed by use, apart from any plan.`), err,
+    h('div', { className: 'way' }, [keyRow, h('button', { onclick: save(() => ({ ANTHROPIC_API_KEY: key.value.trim() })) }, 'Use this key')]),
+    h('div', { className: 'way' }, [nameRow, fkeyRow, h('button', { onclick: save(() => ({ CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_FOUNDRY_RESOURCE: name.value.trim(), ANTHROPIC_FOUNDRY_API_KEY: fkey.value.trim() })) }, 'Use Microsoft Foundry')]),
+    h('div', { className: 'way' }, [h('label', {}, ['Google Cloud service account key file', file]), put])]);
 }
 async function signOut() { await tool.signOut(); await keep(); tool.models = tool.lister = null; try { localStorage.removeItem('models:' + tool.id); } catch { /* storage is off */ } signIn(); }
 

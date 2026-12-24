@@ -2731,7 +2731,7 @@
       return [h('code', { className: 'ed-agent-cmd', textContent: cmd }), copy];
     };
     help.replaceChildren(h('p', { role: 'status', textContent: 'Connecting to your computer…' }));
-    AG.frame = h('iframe', { title: 'Agent', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network', src: AGENT_URL + '/' });
+    AG.frame = h('iframe', { title: 'Agent', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network; clipboard-write', src: AGENT_URL + '/' });
     AG.el.append(AG.frame);
     setTimeout(function () {
       if (AG.up) return;

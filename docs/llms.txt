@@ -72,7 +72,7 @@ HTML; ask AI about the selected block in the side panel (style = only its look, 
 inside, edit = only the words, in = add inside, after = add below).
 AI is the Agent panel, for AGENT_OWNER only and only with the Worker: the owner's own Claude Code, Codex or
 opencode (free models), run in Linux in the browser through a helper on the owner's computer: `npx handpress agent install <site>` once
-on a Mac (starts at login; also agent status, agent uninstall), or `npx handpress agent <site>` left running. No API keys, no relay in the Worker. The result shows on the canvas, then Save, Edit it first or
+on a Mac (starts at login; also agent status, agent uninstall), or `npx handpress agent <site>` left running. It answers on that computer only. Claude Code signs in on its own screen, in any way it offers; Codex with the ChatGPT plan. opencode's terms allow own internal use only, not client sites. No relay in the Worker. The result shows on the canvas, then Save, Edit it first or
 Discard. The panel also has a Chat mode (the tool only reads and answers; "Make this change" acts on it) and a
 model choice, listed by the tool itself. Other editors and the PHP back end have no AI.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
