@@ -222,4 +222,20 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
   fs.rmSync(dir, { recursive: true });
 }
 
+// opencode in the Agent: opens without an account, never offers its free models, goes on only with a session that is there
+{
+  const { makeTools } = await import('./src/agent/tools.js');
+  const have = { account: false, session: false }, asked = [];
+  const run = async (cmd, args) => { asked.push(args[1]); return { exitCode: (/auth\.json/.test(args[1]) ? have.account : /ses_/.test(args[1]) && have.session) ? 0 : 1 }; };
+  const t = makeTools({ conf: { test: null }, run }).opencode, conf = v => JSON.parse(v.OPENCODE_CONFIG_CONTENT);
+  assert.ok(t.open); await t.prepare();
+  assert.deepEqual(conf(t.vars).disabled_providers, ['opencode']); assert.equal(conf(t.vars).enabled_providers, undefined);
+  assert.equal(conf(t.loginVars).disabled_providers, undefined);         // or its own sign-in would not know it
+  assert.deepEqual(await t.start(), []);
+  have.account = have.session = true; await t.prepare();
+  assert.equal(conf(t.vars).disabled_providers, undefined);
+  const off = conf(t.vars).provider.opencode.blacklist; assert.equal(off.length, 12); assert.ok(off.includes('big-pickle') && off.filter(m => m !== 'big-pickle').every(m => m.endsWith('-free')));
+  assert.deepEqual(await t.start(), ['--continue']);
+}
+
 console.log('ok');

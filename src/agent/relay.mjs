@@ -23,7 +23,9 @@ import { WebSocketServer } from 'ws';
 export const PORT = 4117;
 const HOSTS = ['api.anthropic.com', 'claude.ai', 'claude.com', 'platform.claude.com', 'sso.claude.com', 'console.anthropic.com',      // Claude Code
   'auth.openai.com', 'chatgpt.com',                                                    // Codex
-  'opencode.ai'];                                                                                       // opencode
+  'opencode.ai',                                                                       // opencode, and the providers its owner can connect with their own key:
+  'openrouter.ai', 'generativelanguage.googleapis.com', 'api.openai.com', 'api.groq.com', 'api.mistral.ai', 'api.x.ai', 'api.deepseek.com', 'api.together.xyz', 'api.cerebras.ai',
+  'api.fireworks.ai', 'api.moonshot.ai', 'api.z.ai', 'api.cohere.com', 'api.deepinfra.com'];
 // The cloud providers Claude Code can sign in with instead: Amazon Bedrock, Google Cloud and Microsoft Foundry.
 const CLOUDS = [/^(bedrock|bedrock-runtime|sts|oidc|portal\.sso)\.[a-z]{2}(-[a-z]+)+-\d\.amazonaws\.com$/, /^sts\.amazonaws\.com$/, /^bedrock-mantle\.[a-z]{2}(-[a-z]+)+-\d\.api\.aws$/,
   /^([a-z]+-[a-z]+\d+-)?aiplatform\.googleapis\.com$/, /^aiplatform\.(eu|us)\.rep\.googleapis\.com$/, /^(oauth2|sts)\.googleapis\.com$/,

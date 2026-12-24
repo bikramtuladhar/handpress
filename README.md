@@ -251,7 +251,7 @@ back end, have the editor without AI.
 |---|---|---|---|
 | [Claude Code](https://code.claude.com) | Your own Claude account, in any way Claude Code can sign in | 165 MB | Starts in seconds |
 | [Codex](https://openai.com/codex) | Your ChatGPT plan | 166 MB | Starts in seconds |
-| [opencode](https://opencode.ai) | Your own opencode account | 78 MB | About a minute to start, then slower than the others |
+| [opencode](https://opencode.ai) | Your own opencode account, or your own key for another provider | 78 MB | A minute or two to start, then slower than the others |
 
 1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
 2. On the owner's Mac, run `npx handpress agent install https://your-site` once. It starts by itself at login.
@@ -261,7 +261,7 @@ back end, have the editor without AI.
 
 Why the second step: a web page cannot open plain network connections, and Linux in a page cannot either. Every such Linux
 that reaches the internet does it through a program outside the page. Here that is a small helper on your own computer. It
-carries the tool's connections, still encrypted, to the tool's maker only.
+carries the tool's connections, still encrypted, only to the tool's maker or the provider you connect in it.
 
 - The site's text files are in `/work`, with your unsaved edits. Your later edits go there as you make them.
 - What the tool saves there shows on the page at once, marked **Not saved yet**, while editing by hand waits. **Save** it as
@@ -274,6 +274,11 @@ carries the tool's connections, still encrypted, to the tool's maker only.
   the other version is kept in `.handpress/replaced`.
 - Pictures are not in there and are not taken from there: add them in the editor. A tool cannot delete the site's files.
 - One tab at a time. After a reload the files are still there, saved or not, and the tool goes on with your last session.
+
+**opencode** opens without an account. Type `/connect` to add a provider with your own key: OpenCode Go, OpenRouter,
+Google, OpenAI, Anthropic, Groq, Mistral, xAI, DeepSeek, Together, Cerebras, Fireworks, Moonshot, Z.AI, Cohere or DeepInfra. Others are listed there too, but the helper does not connect to them. Such keys are usually billed
+by use. For your opencode account, press **Sign in to opencode**. opencode's free models are left out, because they are
+not for other apps to offer.
 
 There is no node, npm or git in that Linux, and no way to other addresses. Optional: write the site's rules for the tool
 in `.github/agent.md`, a brand voice and quick actions in `window.EDITOR_HOOKS.ai`
@@ -290,10 +295,11 @@ What keeps it safe:
 - The helper listens on `127.0.0.1` only, turns away anything that does not come from the same computer, and lets only the
   site you named show it. No other device, on your network or outside it, can reach it, and there is no option to open
   it up; Claude Code's own Remote Control is switched off in there, too.
-- It connects only to Anthropic (`api.anthropic.com`, `claude.ai`, `claude.com`, `platform.claude.com`, `sso.claude.com`,
-  `console.anthropic.com`), OpenAI (`auth.openai.com`, `chatgpt.com`), `opencode.ai`, and the cloud providers Claude Code
-  can use (Amazon Bedrock, Google Cloud's `aiplatform`, Microsoft Foundry, and their sign-in addresses), port 443. The
-  traffic is encrypted from the tool to its maker; the helper cannot read it.
+- It connects only to Anthropic (`api.anthropic.com`, `claude.ai`, `claude.com`, `platform.claude.com`,
+  `sso.claude.com`, `console.anthropic.com`), OpenAI (`auth.openai.com`, `chatgpt.com`), `opencode.ai`, the providers
+  you can connect in opencode (listed above, at their API addresses), and the cloud providers Claude Code can use
+  (Amazon Bedrock, Google Cloud's `aiplatform`, Microsoft Foundry, and their sign-in addresses), port 443. The traffic
+  is encrypted from the tool to its maker; the helper cannot read it.
 - Your sign-in stays in this browser, under the helper's address. Your website cannot read it, nor the terminal.
 - The tool sees the copy in `/work`, not your computer. Claude Code and opencode change files there without asking, and ask
   before they run a command; what you allow is up to you. Codex runs commands in its own sandbox, with `/work` to write

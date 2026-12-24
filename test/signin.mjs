@@ -40,9 +40,9 @@ assert.equal(await socket(SITE), null); assert.equal(await socket('https://evil.
 const ws = await socket(`http://127.0.0.1:${PORT}`), answers = {}; let id = 0;
 ws.on('message', b => { if (b[0] === 4) answers[b.readUInt32LE(1)] = b[5]; });
 const call = (host, port = 443) => { const b = Buffer.alloc(8 + host.length); b[0] = 1; b.writeUInt32LE(++id, 1); b[5] = 1; b.writeUInt16LE(port, 6); b.write(host, 8); ws.send(b); return id; };
-const no = ['example.com', 'evil.amazonaws.com', 's3.us-east-1.amazonaws.com', 'bedrock-runtime.us-east-1.amazonaws.com.evil.example', 'storage.googleapis.com', 'x.y.services.ai.azure.com', 'gateway.example.com.evil.example', '127.0.0.1', 'localhost'].map(h => call(h)); no.push(call('api.anthropic.com', 80));
+const no = ['example.com', 'evil.amazonaws.com', 's3.us-east-1.amazonaws.com', 'bedrock-runtime.us-east-1.amazonaws.com.evil.example', 'storage.googleapis.com', 'x.y.services.ai.azure.com', 'api.groq.com.evil.example', 'models.opencode.ai', 'gateway.example.com.evil.example', '127.0.0.1', 'localhost'].map(h => call(h)); no.push(call('api.anthropic.com', 80));
 await new Promise(ok => setTimeout(ok, 500)); for (const n of no) assert.equal(answers[n], 0x48, 'refused ' + n);
-const before = refused.length, yes = ['bedrock-runtime.us-east-1.amazonaws.com', 'bedrock-runtime.us-gov-west-1.amazonaws.com', 'bedrock-mantle.us-east-1.api.aws', 'us-east5-aiplatform.googleapis.com', 'aiplatform.googleapis.com', 'aiplatform.eu.rep.googleapis.com', 'oauth2.googleapis.com', 'claude.com', 'gateway.example.com'].map(h => call(h));
+const before = refused.length, yes = ['bedrock-runtime.us-east-1.amazonaws.com', 'bedrock-runtime.us-gov-west-1.amazonaws.com', 'bedrock-mantle.us-east-1.api.aws', 'us-east5-aiplatform.googleapis.com', 'aiplatform.googleapis.com', 'aiplatform.eu.rep.googleapis.com', 'oauth2.googleapis.com', 'claude.com', 'openrouter.ai', 'api.groq.com', 'gateway.example.com'].map(h => call(h));
 await new Promise(ok => setTimeout(ok, 500)); assert.equal(refused.length, before, refused.slice(before).join()); for (const n of yes) assert.notEqual(answers[n], 0x48); ws.close();
 say('only the makers and their cloud providers');
 
