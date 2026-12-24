@@ -41,6 +41,15 @@
   ];
   var FONTS = HOOKS.fonts || [['Default', ''], ['Serif', 'Georgia, serif'], ['Sans-serif', 'system-ui, sans-serif'],
     ['Monospace', 'ui-monospace, monospace']];
+  // The page's own web fonts are offered, too, unless the site names its fonts itself.
+  function fontList() {
+    var out = FONTS.slice();
+    if (!HOOKS.fonts && document.fonts) document.fonts.forEach(function (f) {
+      var n = f.family.replace(/["']/g, '');
+      if (!out.some(function (o) { return o[0] === n; })) out.push([n, '"' + n + '", sans-serif']);
+    });
+    return out;
+  }
   var SIZES = [['Default', ''], ['Small', '0.85em'], ['Large', '1.25em'], ['Larger', '1.6em'], ['Huge', '2.2em']];
   // The Guide, per page: { 'index.html': [[tip, selector for “Show me”], …] }. Opens by itself the first
   // time each page is edited.
@@ -464,44 +473,237 @@
 
   /* A small menu at a point: [label, what it does, shortcut] rows, null for a line. */
   function closeMenu() { $$('.ed-menu', UI).forEach(function (n) { n.remove(); }); }
-  function menu(x, y, rows) {
+  function menu(x, y, rows, top, clear) {                 // clear: an element to keep in sight
     closeMenu();
     var m = h('div', { className: 'ed-menu', role: 'menu', 'data-ed-ui': '' }, rows.filter(function (r) { return r !== false; }).map(function (r) {
       return r ? h('button', { type: 'button', role: 'menuitem', on: { click: function () { closeMenu(); r[1](); } } }, [h('span', { textContent: r[0] }), r[2] && h('small', { textContent: r[2] })]) : h('hr');
     }));
+    if (top) m.prepend(top, h('hr'));
     UI.body.append(m);
     var W = UI.defaultView;
-    m.style.left = Math.max(4, Math.min(x, W.innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = Math.max(4, Math.min(y, W.innerHeight - m.offsetHeight - 4)) + 'px';
-    $('button', m).focus({ preventScroll: true });
+    var w = m.offsetWidth, high = m.offsetHeight, maxX = W.innerWidth - w - 4, maxY = W.innerHeight - high - 4;
+    x = Math.max(4, Math.min(x, maxX)); y = Math.max(4, Math.min(y, maxY));
+    if (clear) {
+      var b = clear.getBoundingClientRect(), a = toUI(b.left, b.top), z = toUI(b.right, b.bottom);
+      if (x < z[0] && x + w > a[0] && y < z[1] && y + high > a[1]) {      // below it, above it, beside it, or at the window's edge
+        if (z[1] + 14 <= maxY) y = z[1] + 14;
+        else if (a[1] - high - 14 >= 4) y = a[1] - high - 14;
+        else if (z[0] + 14 <= maxX) x = z[0] + 14;
+        else if (a[0] - w - 14 >= 4) x = a[0] - w - 14;
+        else x = maxX;
+      }
+    }
+    m.style.left = x + 'px'; m.style.top = y + 'px';
+    $('button, select', m).focus({ preventScroll: true });
   }
   function toUI(x, y) {                                 // a point in the page → the same point in the window
     if (!shell) return [x, y];
     var r = shell.frame.getBoundingClientRect();
     return [r.left + x * shell.z, r.top + y * shell.z];
   }
+  /* The right-click menu's style controls: for a block, or for the words selected in it. */
+  var LOOK_KEY = 'ed-look';
+  var TEXT_LOOK = ['font-family', 'font-size', 'font-weight', 'font-style', 'text-decoration-line', 'text-transform', 'letter-spacing', 'color', 'background-color'];
+  var BLOCK_LOOK = TEXT_LOOK.concat(['line-height', 'text-align', 'border', 'border-radius', 'box-shadow', 'opacity', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
+  function lookCopied() { try { return JSON.parse(localStorage.getItem(LOOK_KEY)); } catch (e) { return null; } }
+  // Something to style: read a value, set some. Words become <span data-s>, made at the first change.
+  function lookOf(el, range) {
+    var spans = null, str = range && range.toString();
+    function first() { var n = spans ? spans[0] : range ? range.startContainer : el; return n.nodeType === 1 ? n : n.parentElement; }
+    function mark() {
+      if (spans) return;
+      spans = $$('[data-s]', el).filter(function (n) { return n.textContent === str && range.intersectsNode(n); }).slice(0, 1);
+      if (!spans.length) spans = markWords(el, range);
+      if (!spans.length) return void (spans = null);
+      var last = spans[spans.length - 1];
+      range.setStart(spans[0], 0); range.setEnd(last, last.childNodes.length);
+      str = range.toString();
+    }
+    return {
+      now: function (p) { return getComputedStyle(first()).getPropertyValue(p); },
+      own: function (p) {
+        if (!range) return styleOf(el, p);
+        var n = first().closest('[data-s]');
+        return n && el.contains(n) ? n.style.getPropertyValue(p) : '';
+      },
+      base: function () { mark(); return parseFloat(getComputedStyle((spans ? spans[0] : el).parentElement).fontSize); },
+      set: function (css) {
+        if (!range) { setStyle(el, css); return; }
+        mark();
+        (spans || []).forEach(function (n) {
+          Object.keys(css).forEach(function (p) {
+            var v = cleanCss(css[p]);
+            [n].concat($$('[data-s]', n)).forEach(function (x) { x.style.removeProperty(p); });
+            if (v) n.style.setProperty(p, v);
+          });
+        });
+        markDirty(el); syncUnits(); drawFrame();
+      },
+      clear: function () {
+        if (range) { mark(); (spans || []).forEach(function (n) { [n].concat($$('[data-s]', n)).forEach(function (x) { x.removeAttribute('style'); }); }); markDirty(el); syncUnits(); return; }
+        if (kindOf(keyOf(el)) === 't' && $('[data-s]', el)) { $$('[data-s]', el).forEach(function (n) { n.removeAttribute('style'); }); markDirty(el); syncUnits(); }
+        if (phoneMode()) commit({ t: 'css', k: keyOf(el), css: {} }); else commit({ t: 'attr', k: keyOf(el), a: { style: null } });
+        drawFrame();
+      },
+      words: function () {                              // select them again, for what works on a selection
+        window.focus(); el.focus({ preventScroll: true });
+        var s = getSelection(); s.removeAllRanges(); s.addRange(range);
+      }
+    };
+  }
+  function copyLook(el, look, words) {
+    var css = {}, own = srcEl(keyOf(el)).style, text = words || kindOf(keyOf(el)) === 't';
+    (words ? TEXT_LOOK : BLOCK_LOOK).forEach(function (p) {
+      var v = words ? look.own(p) : own.getPropertyValue(p);
+      if (!v && text && /^(font-|text-transform|letter-spacing|color)/.test(p)) v = p === 'color' ? siteColour(look.now(p)) : look.now(p);
+      if (v) css[p] = v;
+    });
+    try { localStorage.setItem(LOOK_KEY, JSON.stringify(css)); } catch (e) { /* storage off */ }
+    refreshBar('Style copied. Right-click something else and choose Paste style.');
+  }
+  function siteColour(c) {                              // the site's name for a colour, so it still follows the theme
+    var probe = h('i'), hit = c;
+    document.body.append(probe);
+    siteColours().some(function (n) { probe.style.color = 'var(' + n + ')'; return getComputedStyle(probe).color === c && (hit = 'var(' + n + ')'); });
+    probe.remove();
+    return hit;
+  }
+  function pasteLook(look, words, el) {
+    var css = {}, from = lookCopied() || {}, media = !words && kindOf(keyOf(el)) === 'm';
+    (words ? TEXT_LOOK : BLOCK_LOOK).forEach(function (p) { if (!media || TEXT_LOOK.indexOf(p) < 0) css[p] = from[p] || ''; });
+    look.set(css);
+  }
+  function lookStrip(el, look, words) {
+    var kind = kindOf(keyOf(el)), text = words || kind === 't', later = 0, draws = [];
+    function put(p, v) {
+      var css = typeof p === 'string' ? {} : p;
+      if (css !== p) css[p] = v;
+      look.set(css);
+      draws.forEach(function (d) { d(); });
+      clearTimeout(later);
+      later = setTimeout(function () { if (panel && pinned === el) openDesign(); }, 250);     // the panel shows the same values
+    }
+    function row(label, nodes) { return h('div', { className: 'ed-look', role: 'group', 'aria-label': label }, nodes); }
+    function name(t) { return h('span', { textContent: t }); }
+    function toggle(label, title, cls, on, flip) {
+      var b = h('button', { type: 'button', className: cls || '', title: title, 'aria-label': title, textContent: label, on: { click: flip } });
+      draws.push(function () { b.setAttribute('aria-pressed', String(on())); });
+      return b;
+    }
+    // On, or back to how the site has it; `off` only when the site itself has it on.
+    function flip(p, on, yes, off) { return function () { if (!on()) return put(p, yes); if (look.own(p)) put(p, ''); if (on()) put(p, off); }; }
+    function step(label, read, write, by) {
+      var box = h('input', { type: 'text', inputMode: 'numeric', 'aria-label': label, on: { change: function () { var v = parseFloat(box.value); if (v >= 0) write(v); else show(); } } });
+      function show() { box.value = read(); }
+      function go(d) { return function () { var v = +read() || 0; write(Math.max(0, v + d * by(v))); }; }
+      box.addEventListener('keydown', function (e) { var d = { ArrowUp: 1, ArrowDown: -1 }[e.key]; if (d) { e.preventDefault(); go(d)(); } else if (e.key === 'Enter') { e.preventDefault(); box.blur(); } });
+      draws.push(show);
+      return h('span', { className: 'ed-step' }, [h('button', { type: 'button', textContent: '−', title: label + ': less', 'aria-label': label + ': less', on: { click: go(-1) } }), box, h('button', { type: 'button', textContent: '+', title: label + ': more', 'aria-label': label + ': more', on: { click: go(1) } })]);
+    }
+    function px(p) { return function () { return Math.round(parseFloat(look.now(p)) || 0); }; }
+    function colours(label, p) {
+      var any = h('input', { type: 'color', title: label + ': any colour', 'aria-label': label + ': any colour', on: { input: function () { put(p, any.value); } } });
+      draws.push(function () { any.value = toHex(look.now(p)) || '#000000'; $$('[data-v]', box).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === look.own(p))); }); });
+      var box = h('div', { className: 'ed-look ed-look--c', role: 'group', 'aria-label': label }, [name(label)].concat(siteColours().slice(0, 7).map(function (c) {
+        return h('button', { type: 'button', title: c.replace(/^--/, ''), 'aria-label': label + ': ' + c.replace(/^--/, ''), 'data-v': 'var(' + c + ')', style: 'background:var(' + c + ')', on: { click: function () { put(p, 'var(' + c + ')'); } } });
+      }), any, h('button', { type: 'button', className: 'ed-look__x', textContent: '×', title: label + ': back to the site’s own', 'aria-label': label + ': reset', on: { click: function () { put(p, ''); } } })));
+      return box;
+    }
+    var bold = function () { return +look.now('font-weight') >= 600; }, slant = function () { return /italic|oblique/.test(look.now('font-style')); };
+    function line(w) {                                  // underline and strike share one property
+      function on() { return look.now('text-decoration-line').indexOf(w) >= 0; }
+      return [on, function () {
+        var v = look.now('text-decoration-line').replace('none', '').split(' ').filter(Boolean);
+        put('text-decoration-line', (on() ? v.filter(function (x) { return x !== w; }) : v.concat(w)).join(' ') || 'none');
+      }];
+    }
+    var under = line('underline'), strike = line('line-through');
+    var font = text && h('select', { 'aria-label': 'Font', title: 'Font', on: { change: function () { put('font-family', font.value); } } });
+    if (font) draws.push(function () {
+      var own = look.own('font-family'), list = fontList();
+      if (own && !list.some(function (o) { return o[1] === own; })) list = list.concat([[own.split(',')[0].replace(/["']/g, ''), own]]);
+      font.replaceChildren.apply(font, list.map(function (o) { return h('option', { value: o[1], textContent: o[1] ? o[0] : 'Font: default', selected: o[1] === own }); }));
+    });
+    var align = words || kind === 'm' ? [] : [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']].map(function (a) {
+      var on = function () { var v = look.now('text-align'); return (v === 'start' ? 'left' : v === 'end' ? 'right' : v) === a[0]; };
+      var b = toggle('', 'Align: ' + a[1].toLowerCase(), 'ed-al ed-al--' + a[0], on, function () { put('text-align', look.own('text-align') === a[0] ? '' : a[0]); });
+      b.append(h('i'), h('i'), h('i'));
+      return b;
+    });
+    var caps = function () { return look.now('text-transform') === 'uppercase'; }, shade = function () { return look.now('box-shadow') !== 'none'; };
+    var strip = h('div', { className: 'ed-looks' }, [
+      h('p', { textContent: words ? 'Selected words: “' + words.slice(0, 28) + (words.length > 28 ? '…' : '') + '”' : layerName(el) }),
+      !words && phoneMode() && h('p', { className: 'ed-looks__n', textContent: 'Phone view: changes here apply to phones only.' }),
+      text && row('Font and size', [font, step('Size', px('font-size'), function (v) {
+        if (v < 1) return;
+        put('font-size', words ? Math.round(v / look.base() * 1000) / 1000 + 'em' : v + 'px');
+      }, function (v) { return v < 24 ? 1 : v < 48 ? 2 : 4; })]),
+      (text || align.length) && row('Text style', (text ? [
+        toggle('B', 'Bold', 'ed-look__b', bold, flip('font-weight', bold, '700', '400')),
+        toggle('I', 'Italic', 'ed-look__i', slant, flip('font-style', slant, 'italic', 'normal')),
+        toggle('U', 'Underline', 'ed-look__u', under[0], under[1]),
+        toggle('S', 'Strike through', 'ed-look__s', strike[0], strike[1]),
+        toggle('AA', 'Capitals', '', caps, flip('text-transform', caps, 'uppercase', 'none'))] : []).concat(align)),
+      text && colours('Text', 'color'),
+      kind !== 'm' && colours(words ? 'Highlight' : 'Behind', 'background-color'),
+      !words && row('Shape', [name('Corners'), step('Corners', px('border-top-left-radius'), function (v) { put('border-radius', v ? v + 'px' : ''); }, function () { return 4; }),
+        kind === 'i' ? name('Inside') : null,
+        kind === 'i' ? step('Space inside', px('padding-top'), function (v) { v += 'px'; put({ 'padding-top': v, 'padding-right': v, 'padding-bottom': v, 'padding-left': v }); }, function () { return 8; }) : null,
+        kind === 'i' ? null : toggle('Shadow', 'Soft shadow', '', shade, flip('box-shadow', shade, '0 2px 8px rgba(0, 0, 0, 0.18)', 'none'))].filter(Boolean))
+    ].filter(Boolean));
+    draws.forEach(function (d) { d(); });
+    return strip;
+  }
+  function wordMenu(unit, range, x, y) {
+    select(unit, true);
+    var s = getSelection(); s.removeAllRanges(); s.addRange(range);       // keep them in sight
+    range = range.cloneRange();
+    var look = lookOf(unit, range), str = range.toString();
+    menu(x, y, [
+      ['Link…', function () { look.words(); editLink(); }],
+      ['Copy the words', function () { look.words(); document.execCommand('copy'); refreshBar('Copied.'); }],
+      null,
+      ['Copy style', function () { copyLook(unit, look, true); }],
+      lookCopied() ? ['Paste style', function () { pasteLook(look, true, unit); }] : false,
+      ['Clear styling', function () { look.clear(); }],
+      null,
+      ['Style the whole block', function () { getSelection().collapseToStart(); blockMenu(unit, x, y); }]
+    ], lookStrip(unit, look, str.replace(/\s+/g, ' ').trim()), unit);
+  }
   function blockMenu(el, x, y) {
     if (!el || !srcEl(keyOf(el))) return;
     select(el, true);
     var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl ', up = el.parentElement.closest('[data-e]'), text = kindOf(keyOf(el)) === 't';
     if (TEXT_ONLY) return;
+    var look = lookOf(el), kind = kindOf(keyOf(el));
     menu(x, y, [
+      anchors(el)[0] && text ? ['Edit link', function () { openLink(anchors(el)[0]); }] : false,
+      kind === 'm' ? ['Replace picture', function () { openImage(el); }] : false,
+      kind === 'i' ? ['Picture behind it', function () { pickBackground(el); }] : false,
+      ['Copy style', function () { copyLook(el, look); }],
+      lookCopied() ? ['Paste style', function () { pasteLook(look, false, el); }] : false,
+      ['Clear styling', function () { look.clear(); if (panel) openDesign(); }],
+      null,
       ['Copy', function () { clip(el, 'Copied'); refreshBar('Copied.'); }, K + 'C'],
       clips()[0] ? ['Paste after', function () { select(insertAfter(el, clips()[0].html), true); }, K + 'V'] : false,
       ['Duplicate', function () { dup(el); select(current, true); }, K + 'D'],
-      null,
-      up && srcEl(keyOf(up)) ? ['Select what’s around it', function () { select(up, true); }, 'Esc'] : false,
-      ['Move up', function () { move(el, -1); }, 'Alt ↑'],
-      ['Move down', function () { move(el, 1); }, 'Alt ↓'],
-      ['Add a section below', function () { openSections(sectionSpot(el)); }],
-      null,
-      text ? false : ['Wrap in a box', function () { wrap(el); }],
-      ['Hide', function () { setStyle(el, { display: 'none' }); refreshBar('Hidden. Its eye in Layers shows it again.'); }],
       ['Change with AI', function () { askFor(el); }],
-      ['Edit HTML', function () { editHtml(el); }],
+      ['More…', function () {
+        menu(x, y, [
+          ['All style settings', function () { openDesign(); }],
+          ['Edit HTML', function () { editHtml(el); }],
+          null,
+          up && srcEl(keyOf(up)) ? ['Select what’s around it', function () { select(up, true); }, 'Esc'] : false,
+          ['Move up', function () { move(el, -1); }, 'Alt ↑'],
+          ['Move down', function () { move(el, 1); }, 'Alt ↓'],
+          ['Add a section below', function () { openSections(sectionSpot(el)); }],
+          text ? false : ['Wrap in a box', function () { wrap(el); }],
+          ['Hide', function () { setStyle(el, { display: 'none' }); refreshBar('Hidden. Its eye in Layers shows it again.'); }]
+        ], null, el);
+      }],
       null,
       ['Delete', function () { del(el); }, '⌫']
-    ]);
+    ], lookStrip(el, look), el);
   }
   function wrap(el) {
     if (!fits({ html: '<div>' }, el, 'after')) return refreshBar('This can’t go in a box of its own.');
@@ -938,6 +1140,7 @@
       var t = live.cloneNode(true);
       $$('[style]:not([data-s])', t).forEach(function (n) { n.removeAttribute('style'); });
       $$('[contenteditable]', t).forEach(function (n) { n.removeAttribute('contenteditable'); });
+      $$('[data-s]', t).forEach(function (n) { if (!n.getAttribute('style')) n.removeAttribute('data-s'); });   // cleared
       $$('font, span:not([class]):not([id]):not([data-e]):not([lang]):not([data-s])', t).forEach(function (n) { n.replaceWith.apply(n, n.childNodes); });
       $$('.new-tab', t).forEach(function (n) { n.remove(); });
       commit({ t: 'text', k: k, html: t.innerHTML }, true);   // each pause in typing is an undo step
@@ -1004,7 +1207,18 @@
     if (inUnit || e.target.closest('a, [type=submit], [data-dialog], [data-href], summary')) { e.preventDefault(); e.stopPropagation(); }
   }
   // Drop-down lists (select boxes) open their options editor instead of the list.
+  // The words selected when the right button went down, if it went down on them. The press itself changes the
+  // selection: on a Mac it selects the word under the pointer. undefined: no press (the keyboard's menu key).
+  var pressed;
+  function wordsAt(e) {
+    var c = selectionIn();
+    if (!c.unit || c.sel.isCollapsed || !c.sel.toString().trim()) return null;
+    var r = c.sel.getRangeAt(0);
+    if (!c.unit.contains(r.commonAncestorContainer)) return null;
+    return (!e || Array.prototype.some.call(r.getClientRects(), function (b) { return e.clientX >= b.left - 2 && e.clientX <= b.right + 2 && e.clientY >= b.top - 2 && e.clientY <= b.bottom + 2; })) && { unit: c.unit, range: r.cloneRange() };
+  }
   function onPointerDown(e) {
+    pressed = wordsAt(e);
     if (!editing || e.target.closest('[data-ed-ui]')) return;
     var sel = e.target.closest('select[id]');
     if (sel && src.getElementById(sel.id)) { e.preventDefault(); e.stopPropagation(); openSelect(sel.id); }
@@ -1083,7 +1297,7 @@
       var c = h('input', { type: 'color', value: toHex(v) || '#000000', on: { input: function () { on.checked = true; } } });
       return { on: on, c: c, el: h('span', { className: 'ed-colour' }, [on, c, h('small', { textContent: 'tick to use' })]) };
     }
-    var f = { color: colour(st.color), background: colour(st.backgroundColor), size: pick(SIZES, st.fontSize || ''), font: pick(FONTS, st.fontFamily || '') };
+    var f = { color: colour(st.color), background: colour(st.backgroundColor), size: pick(SIZES, st.fontSize || ''), font: pick(fontList(), st.fontFamily || '') };
     f.nodes = [row('Text colour', f.color.el), row('Highlight / background', f.background.el), row('Size', f.size), row('Font', f.font)];
     f.css = function () {
       return { color: f.color.on.checked ? f.color.c.value : '', 'background-color': f.background.on.checked ? f.background.c.value : '',
@@ -1100,6 +1314,21 @@
     t.style.cssText = base || '';
     Object.keys(css).forEach(function (p) { if (css[p]) t.style.setProperty(p, css[p]); else t.style.removeProperty(p); });
     return t.style.cssText;
+  }
+  function markWords(unit, range) {                     // the selected words, each piece in a <span data-s>
+    var back = UI.activeElement, s = getSelection();
+    window.focus(); unit.focus({ preventScroll: true });
+    s.removeAllRanges(); s.addRange(range);
+    document.execCommand('styleWithCSS', false, false);
+    document.execCommand('fontName', false, 'ed-mark');   // marks every selected piece, across tags
+    var out = $$('font[face="ed-mark"], span[style*="ed-mark"]', unit).map(function (n) {
+      var sp = h('span', { 'data-s': '' });
+      sp.append.apply(sp, n.childNodes);
+      n.replaceWith(sp);
+      return sp;
+    });
+    if (back && back.closest('.ed-menu')) { UI.defaultView.focus(); back.focus({ preventScroll: true }); }
+    return out;
   }
   // Selected words → a styled <span data-s>. No selection → the whole block (or the hovered item).
   function openStyle(target) {
@@ -1120,17 +1349,7 @@
       var css = f.css();
       if (range) {
         $('dialog.ed-modal[open]', UI).close(); window.focus();              // an open modal makes the page inert, and commands need the text block
-        var s = getSelection();
-        c.unit.focus();
-        s.removeAllRanges(); s.addRange(range);
-        document.execCommand('styleWithCSS', false, false);
-        document.execCommand('fontName', false, 'ed-mark');   // marks every selected piece, across tags
-        $$('font[face="ed-mark"], span[style*="ed-mark"]', c.unit).forEach(function (n) {
-          var sp = h('span', { 'data-s': '' });
-          sp.style.cssText = cssText(css);
-          sp.append.apply(sp, n.childNodes);
-          n.replaceWith(sp);
-        });
+        markWords(c.unit, range).forEach(function (sp) { sp.style.cssText = cssText(css); });
         markDirty(c.unit); syncUnits();
       } else {
         var k = keyOf(el);
@@ -1511,7 +1730,7 @@
   function guideParts() {
     var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl+';
     function left(t) { return function () { if (shell) leftTab(t); else if (t === 'add') openLibrary(); else openLayers(); }; }
-    var words = ['Words and pictures', ['Click any text and type. Shift+Enter starts a new line.', 'Select words for bold, italic, a link, or their own colour and size.', 'Click a picture to select it, and again to replace it or describe it.']];
+    var words = ['Words and pictures', ['Click any text and type. Shift+Enter starts a new line.', 'Right-click anything for its font, size, colours, alignment and corners. Select words first to style only those.', 'Copy style and Paste style, in the same menu, make one thing look like another.', 'Shift + right-click opens the browser’s own menu, for spelling.', 'Click a picture to select it, and again to replace it or describe it.']];
     var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. The number on Save shows how many.', 'Save publishes all of them, on every page. The site updates in a minute or two.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.']];
     if (TEXT_ONLY) return [['This is a translated page', ['Click any text to change its words.', 'The layout, pictures and sections follow the original page. Change them there.', 'Need another wording? Select a text and ask AI.']], saving];
     return [
@@ -1991,9 +2210,14 @@
     document.addEventListener('pointerdown', function (e) { if (!e.target.closest('.ed-menu')) closeMenu(); }, true);
     document.addEventListener('contextmenu', function (e) {
       var el = editing && !e.target.closest('[data-ed-ui]') && e.target.closest('[data-e]');
-      if (!el || TEXT_ONLY || !srcEl(keyOf(el)) || !getSelection().isCollapsed) return;   // on selected words: the browser's own menu
+      if (!el || TEXT_ONLY || !srcEl(keyOf(el)) || e.shiftKey) return;     // with Shift: the browser's own menu, for spelling
+      if (trial && trial.revert) return;
       e.preventDefault();
-      blockMenu.apply(null, [el].concat(toUI(e.clientX, e.clientY)));
+      var w = pressed === undefined ? wordsAt() : pressed, at = toUI(e.clientX, e.clientY);
+      pressed = undefined;
+      if (w && w.unit.contains(w.range.startContainer)) return wordMenu(w.unit, w.range, at[0], at[1]);
+      if (!getSelection().isCollapsed) getSelection().collapseToStart();
+      blockMenu(el, at[0], at[1]);
     });
     addEventListener('mousedown', onPointerDown, true);
     // A press selects the block, which draws handles under the pointer: they must not catch the click.
@@ -2932,7 +3156,7 @@
     ], TEXT_ONLY ? [] : [
       group('Text', kind === 't', [slide('Size', 'font-size'),
         choose('Align', 'text-align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]),
-        list('Font', 'font-family', FONTS),
+        list('Font', 'font-family', fontList()),
         choose('Weight', 'font-weight', [['300', 'Light'], ['400', 'Normal'], ['600', 'Semi'], ['700', 'Bold']]),
         choose('Line height', 'line-height', [['1.1', 'Tight'], ['1.4', 'Normal'], ['1.7', 'Loose']]),
         choose('Letters', 'text-transform', [['none', 'Aa'], ['uppercase', 'AA'], ['lowercase', 'aa']]),
@@ -3708,6 +3932,10 @@
     '.ed-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.ed-i{display:inline-flex;width:16px;height:16px;flex:none}.ed-i svg{display:block;width:16px;height:16px}.ed-words{display:inline-flex;gap:2px}.ed-words[hidden]{display:none!important}.ed-words .ed-btn:first-child{font-weight:700}.ed-words .ed-btn:nth-child(2){font-style:italic}',
     '.ed-btn--i{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:6px}',
     '.ed-menu{position:fixed;z-index:2147483646;min-width:210px;max-height:calc(100vh - 8px);overflow:auto;padding:6px;border-radius:10px;background:#1e1e1e;color:#fff;font:13px/1.3 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.3)}.ed-menu button{display:flex;justify-content:space-between;gap:24px;width:100%;min-height:0;margin:0;padding:7px 10px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.ed-menu button:hover,.ed-menu button:focus-visible{background:var(--ed-gold);outline:0}.ed-menu small{opacity:.65}.ed-menu hr{border:0;border-top:1px solid #444;margin:6px 4px}',
+    '.ed-looks{width:284px;padding:4px 4px 2px}.ed-looks p{margin:0 0 8px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ed-looks .ed-looks__n{font-weight:400;opacity:.75;white-space:normal}.ed-look{display:flex;align-items:center;gap:4px;margin:0 0 8px}.ed-look>span:not(.ed-step){flex:none;min-width:54px;opacity:.75}.ed-look>.ed-step~span:not(.ed-step){min-width:0;margin-left:4px}',
+    '.ed-menu .ed-look button{justify-content:center;gap:0;width:auto;min-width:30px;height:30px;padding:0 7px;align-items:center}.ed-look select{flex:1;min-width:0;height:30px;padding:0 6px;border:1px solid #555;border-radius:6px;background:#2c2c2c;color:#fff;font:inherit}.ed-menu .ed-look [aria-pressed=true]:not([data-v]){background:#0b74de;color:#fff}.ed-step{display:inline-flex;border:1px solid #555;border-radius:6px;background:#2c2c2c}.ed-menu .ed-step button{min-width:24px;height:28px;padding:0}.ed-step input{width:34px;border:0;padding:0;background:none;color:#fff;font:inherit;text-align:center}',
+    '.ed-look__b{font-weight:700!important}.ed-look__i{font-style:italic!important}.ed-look__u{text-decoration:underline!important}.ed-look__s{text-decoration:line-through!important}.ed-menu .ed-look .ed-al{flex-direction:column;gap:3px;align-items:flex-start}.ed-al i{display:block;width:14px;height:1.5px;background:currentColor}.ed-al i:nth-child(2){width:9px}.ed-menu .ed-look .ed-al--center{align-items:center}.ed-menu .ed-look .ed-al--right{align-items:flex-end}',
+    '.ed-menu .ed-look--c [data-v],.ed-look--c input[type=color]{min-width:0;width:20px;height:20px;padding:0;border:1px solid #777;border-radius:50%;cursor:pointer}.ed-look--c input[type=color]{overflow:hidden;border-radius:5px;background:none}.ed-menu .ed-look--c [data-v][aria-pressed=true]{outline:2px solid #6db3ff;outline-offset:1px}.ed-menu .ed-look .ed-look__x{min-width:22px;height:22px;padding:0;font-size:16px}',
     '.ed-layers{font:12px/1.3 system-ui,sans-serif}.ed-layer{position:relative;display:flex;align-items:center;gap:6px;height:30px;padding:0 6px 0 calc(4px + var(--d)*14px);border-radius:6px;cursor:default;user-select:none;touch-action:pan-y;outline:0}.ed-layer:hover{background:#f2f2f2}.ed-layer:focus-visible{box-shadow:inset 0 0 0 2px var(--ed-gold)}.ed-layer[aria-selected=true]{background:#dcebff}.ed-layer>.ed-i{opacity:.6}.ed-layer__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ed-layer small{opacity:.6;font-size:11px}.ed-layer input{flex:1;min-width:0;font:inherit;padding:3px 5px;border:1px solid var(--ed-gold);border-radius:4px}',
     '.ed-caret,.ed-eye{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:24px;margin:0;padding:0;border:0;background:none;color:inherit;cursor:pointer}.ed-caret .ed-i{transition:transform .12s}[aria-expanded=true]>.ed-caret .ed-i{transform:rotate(90deg)}.ed-eye{width:24px;opacity:0}.ed-layer:hover .ed-eye,.ed-eye:focus-visible,.ed-eye[aria-pressed=true]{opacity:.8}@media (hover:none){.ed-eye{opacity:.6}}',
     '.ed-drop--in{background:rgba(13,127,242,.14);outline:2px solid var(--ed-gold);outline-offset:-2px}',

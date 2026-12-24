@@ -142,6 +142,8 @@ for (const i of [0, 1, 2, 3]) assert.match(results[i], /denied|not allowed|permi
 const view = page.frameLocator('.ed-agent-view').last();   // two for a moment, while a new version is drawn
 await view.getByText('Bread, by hand').waitFor();
 await view.getByText('Mine.').waitFor();
+await view.locator('section[data-ed-new]').waitFor();                 // the last version, not one of the live ones
+await view.getByText('Not saved yet').nth(1).waitFor();
 assert.deepEqual(await view.locator('[data-ed-new]').evaluateAll(n => n.map(x => x.tagName + ' ' + x.textContent)), ['H1 Bread, by hand', 'SECTION Visit usAny morning.'], 'only what Claude changed is marked');
 assert.equal(await view.getByText('Not saved yet').count(), 2);
 await vm.getByText('Claude also tried to change editor.js').waitFor();

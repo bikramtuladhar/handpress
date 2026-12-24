@@ -80,6 +80,13 @@ const run = async (file, args, o = {}) => {
   const r = await vm.exec(file, args, { env: ENV, ...o });
   return { ...r, out: (r.stdout + r.stderr).trim() };
 };
+// Linux writes to its disk some seconds late, and closing or reloading the page drops what is not written yet.
+// The sign-in must not be lost that way, nor a login Claude Code renewed during a request (the old one is
+// void from then on): so save after each of these, and every few seconds while Linux runs.
+const keep = () => vm ? vm.sync({ timeout: 5000 }).catch(() => false) : false;
+setInterval(keep, 4000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+navigator.storage?.persist?.().catch(() => {});                // ask the browser not to clear it when space runs low
 async function boot() {
   try {
     show([h('p', { role: 'status' }, 'Starting Linux…')]);
@@ -117,7 +124,12 @@ chmod 755 claude; mv /data/claude/new ${BIN}; sync`], { pty: false, user: 'root'
 
 /* ---------------------------------------------------------------- the owner's own sign-in, in Claude Code */
 async function signedIn() {
-  try { return JSON.parse((await run('claude', ['auth', 'status'])).stdout).loggedIn === true; } catch { return false; }
+  let r;
+  for (let i = 0; i < 2; i++) {
+    r = await run('claude', ['auth', 'status']);
+    try { return JSON.parse(r.stdout).loggedIn === true; } catch { /* no clear answer: ask once more, do not make the owner sign in for it */ }
+  }
+  throw new Error('Claude Code did not say whether you are signed in. ' + r.out.slice(-200));
 }
 function signIn(note) {
   badge('');
@@ -142,7 +154,7 @@ function signIn(note) {
         await stdin.write(bytes.encode(code.value.trim() + '\n')); code.value = '';
         const said = await until(() => /\S[^\n]*(?=\n)/.exec(seen)?.[0], 30000);     // it says what is wrong and waits for another
         await Promise.race([p.ended, new Promise(ok => setTimeout(ok, 3000))]);
-        if (await signedIn()) return compose('Signed in.');
+        if (await signedIn().catch(() => false)) { await keep(); return compose('Signed in. This browser remembers it.'); }
         if (await Promise.race([p.ended, 0])) return signIn(said || 'That code did not work. Start again for a new one.');
         err.textContent = said || 'No answer yet. Try the code again, or cancel and start over.';
         send.disabled = false; send.textContent = 'Finish signing in'; code.focus();
@@ -153,7 +165,7 @@ function signIn(note) {
     } catch (e) { signIn(e.message); }
   }
 }
-async function signOut() { await run('claude', ['auth', 'logout']); session = ''; signIn(); }
+async function signOut() { await run('claude', ['auth', 'logout']); await keep(); session = ''; signIn(); }
 
 /* ---------------------------------------------------------------- asking */
 let here = null;
@@ -355,8 +367,9 @@ async function start(prompt, about) {
   } catch (e) { if (e !== 0) bad = e.message || String(e); }
   job = null;
   if (me.lost) return;
+  await keep();
   if (me.stop || bad) {
-    if (/401|authenticat|log ?in|OAuth/i.test(bad) && !conf.test) return signIn('Claude needs you to sign in again.');
+    if (/401|authenticat|log ?in|OAuth/i.test(bad) && !conf.test) return signIn(`Claude needs you to sign in again. It said: ${bad.slice(0, 200)}`);
     draftText = prompt;
     if (again) return done(result.answer, me.stop ? 'Stopped.' : bad);
     tell('clear');

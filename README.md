@@ -46,6 +46,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Sections** | Point between two sections and press **+** to add one: empty, in columns, or ready-made. |
 | **Forms** | A contact, sign-up or request form, or an empty one. Add, reorder and require fields; choose the kind of answer and its choices; set what visitors read after sending. Needs somewhere to send to, see [Forms](#forms). |
 | **Design** | A side panel for the selected block: text, size, space, colours (your own CSS variables first), corners, shadow, layout and background image. In the **Phone** and **Tablet** views you edit the page at that width, and a style can apply to phones only. |
+| **Right-click** | Font, size, bold, italic, underline, capitals, alignment, text and background colours, corners and shadow, for the block or only the selected words. **Copy style** and **Paste style** carry a look to another block or page. In the phone view, block changes apply to phones only. Shift + right-click opens the browser's own menu. |
 | **Layers** | The page as a list of sections and blocks, to find and select what is hard to click, or to open pop-ups and hidden parts for editing. Drag to move, double-click to rename, the eye hides, right-click for more. |
 | **Drafts** | Unsaved edits are kept in the browser through Preview, page changes and reloads, with a counter. Undo / Redo. One Save commits every edited page. |
 | **Drop-downs** | Click a `<select>` to edit its options (label and value). |
