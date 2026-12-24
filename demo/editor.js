@@ -453,6 +453,7 @@
 
   /* Icons: 16 × 16 strokes. */
   var ICONS = {
+    clock: 'M8 2.500a5.500 5.500 0 100 11 5.500 5.500 0 000-11zM8 5v3.200l2.200 1.300',
     menu: 'M3 4.5h10M3 8h10M3 11.5h10', select: 'M4 2.5l8.5 5-3.8 1-1.9 3.6z', text: 'M3.5 4.5v-1h9v1M8 3.5v9M6.3 12.5h3.4',
     image: 'M2.5 3h11v10h-11zM2.8 11l3.2-3.4 2.4 2.3 1.8-1.7 3 2.8M10.4 5.6v.1', box: 'M5 2v12M11 2v12M2 5h12M2 11h12',
     sliders: 'M2.5 5h6M11.5 5h2M10 3.5v3M2.5 11h2M7.5 11h6M6 9.500v3',
@@ -730,6 +731,7 @@
         ['Page settings', openPagePanel],
         Object.keys(DATA_FILES).length ? ['Site data', function () { openDataPanel(); }] : false,
         NEW_PAGES ? ['New page', newPage] : false,
+        HISTORY ? ['Checkpoints: earlier versions', openHistory] : false,
         null,
         ['Guide', openGuide],
         ['AI settings', function () { openAiSettings(); }],
@@ -758,7 +760,7 @@
       h('span', { className: 'ed-group ed-devices', role: 'group', 'aria-label': 'Screen size' }, [
         dev('desktop', 'Desktop', 'Desktop'), dev('tablet', 'Tablet', 'Tablet, 820 px'), dev('phone', 'Phone', 'Phone, 390 px. Style changes made here apply to phones only')]),
       zoomer,
-      h('span', { className: 'ed-group ed-end' }, [undoBtn, redoBtn,
+      h('span', { className: 'ed-group ed-end' }, [undoBtn, redoBtn, HISTORY && itool('clock', 'Checkpoints', 'Checkpoints: every save, and the way back', openHistory),
         aiBtn, agentBtn, editBtn, saveBtn])
     ]);
     shell.top.replaceChildren(bar);
@@ -1010,7 +1012,7 @@
     status = h('span', { className: 'ed-status', role: 'status' });
     saveBtn = tool('Save', 'Save all pending edits (every page) and publish', save);
     saveBtn.classList.add('ed-btn--gold');
-    editBtn = tool('Preview', 'Use the site normally. Your unsaved edits stay.', function () { setEditing(!editing); });
+    editBtn = tool('Preview', 'Use the site normally. Your unsaved edits stay.', function () { if (looking) endLook(); else setEditing(!editing); });
     undoBtn = tool('Undo', 'Undo the last change on this page (Ctrl/⌘+Z outside text)', undo);
     redoBtn = tool('Redo', 'Redo what Undo took back (Ctrl/⌘+Shift+Z)', redo);
     if (shell) return buildTop();
@@ -1044,6 +1046,7 @@
         undoBtn,
         redoBtn,
         editBtn,
+        HISTORY ? tool('Checkpoints', 'Every save, and the way back', openHistory) : null,
         tool('Discard', 'Throw away all unsaved edits', discard),
         saveBtn,
         tool('Sign out', 'Sign out of the editor', signOut)
@@ -1059,14 +1062,15 @@
     agentSoon();
     var n = pending(), pages = editedPages().filter(function (p) { return p !== PAGE; });
     if (msg != null) status.textContent = msg;
+    else if (looking) status.textContent = 'An earlier version, to look at. Nothing has changed yet.';
     else if (agentNote()) status.textContent = agentNote();
     else if (n) status.textContent = n + ' unsaved edit' + (n > 1 ? 's' : '') + (pages.length ? ' (also on ' + pages.join(', ').replace(/\.html/g, '') + ')' : '') +
       (editing ? '' : ' · Preview');
     else status.textContent = editing ? (TEXT_ONLY ? 'Translated page: click any text to edit it. Layout follows the original page' : 'Click any text to edit it, or select a block to move and style it') : 'Preview: the site works as normal';
-    saveBtn.disabled = busy || !n || !!AG.state;
+    saveBtn.disabled = busy || !n || !!AG.state || !!looking;
     saveBtn.textContent = n ? 'Save (' + n + ')' : 'Save';
-    undoBtn.disabled = busy || !!AG.state || !(opsFor(PAGE).length || draft.hist.length);
-    redoBtn.disabled = busy || !!AG.state || !draft.redo.length;
+    undoBtn.disabled = busy || !!AG.state || !!looking || !(opsFor(PAGE).length || draft.hist.length);
+    redoBtn.disabled = busy || !!AG.state || !!looking || !draft.redo.length;
     editBtn.textContent = editing ? 'Preview' : 'Edit';
   }
   function lock(msg) {
@@ -1091,7 +1095,7 @@
   function setEditing(on) {
     syncUnits();
     if (!on) dropTrial();
-    editing = on && !!src && !AG.state;
+    editing = on && !!src && !AG.state && !looking && !holding;
     document.documentElement.classList.toggle('ed-on', editing);
     // Collapsed sections open while editing (their titles are editable text, so a click can't toggle them).
     $$('details').forEach(function (d) {
@@ -1715,11 +1719,12 @@
   }
   function drawer(title, body) {
     $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
+    endLook();
     if (AG.el) AG.el.hidden = true;                      // still there: Claude may be working in it
     if (!shell) panel = null;
     var d = h('aside', { className: 'ed-drawer', 'data-ed-ui': '' }, [
       h('div', { className: 'ed-drawer__head' }, [h('h2', { textContent: title }),
-        h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { d.remove(); if (panel === d) panel = null; } } })]),
+        h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { d.remove(); if (panel === d) panel = null; if (d.edClose) d.edClose(); } } })]),
       h('div', { className: 'ed-drawer__body' }, body)
     ]);
     if (shell) shell.root.classList.remove('ed-focus');
@@ -1731,7 +1736,7 @@
     var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl+';
     function left(t) { return function () { if (shell) leftTab(t); else if (t === 'add') openLibrary(); else openLayers(); }; }
     var words = ['Words and pictures', ['Click any text and type. Shift+Enter starts a new line.', 'Right-click anything for its font, size, colours, alignment and corners. Select words first to style only those.', 'Copy style and Paste style, in the same menu, make one thing look like another.', 'Shift + right-click opens the browser’s own menu, for spelling.', 'Click a picture to select it, and again to replace it or describe it.']];
-    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. The number on Save shows how many.', 'Save publishes all of them, on every page. The site updates in a minute or two.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.']];
+    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. The number on Save shows how many.', 'Save publishes all of them, on every page. A card shows how far it is, also after a reload: usually under a minute.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.', HISTORY ? 'Every save is a checkpoint. Open Checkpoints to look at an earlier version, go back to it, or give one a name. Going back is a save, too, so you can undo it.' : ''], HISTORY && [['Open Checkpoints', openHistory]]];
     if (TEXT_ONLY) return [['This is a translated page', ['Click any text to change its words.', 'The layout, pictures and sections follow the original page. Change them there.', 'Need another wording? Select a text and ask AI.']], saving];
     return [
       words,
@@ -2076,44 +2081,285 @@
   }
   async function save() {
     syncUnits();
-    if (busy || agentBusy() || !pending()) return;
+    if (busy || looking || agentBusy() || !pending()) return;
     busy = true;
     refreshBar('Saving…');
     try {
       var out = await collect(), files = out.files, names = out.names;
       if (!files.length) { clearDraft(); busy = false; return refreshBar(); }
-      await api('save', { files: files, message: 'Edit ' + names.join(', ') });
-      clearDraft();
-      var watch = files.filter(function (f) { return f.content; })[0];
-      waitForPublish(watch.path, watch.content, 'Saved. Publishing… this page refreshes by itself when it’s live (about a minute).');
+      var done = await api('save', { files: files, message: 'Edit ' + names.join(', ') });
+      clearDraft(true);
+      saved(files, done.commit, savedTitle('Edit ' + names.join(', ')));
     } catch (e) {
       busy = false;
       refreshBar('Not saved: ' + e.message);
       alert('Not saved. Your edits are still here.\n\n' + e.message);
     }
   }
-  function clearDraft() {
+  // keep: the new pictures stay in this browser until they are live, so the saved version can show them.
+  function clearDraft(keep) {
     draft = { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [] };
-    ups = {};
-    idb('readwrite', function (st) { st.clear(); }).catch(function () {});
+    if (!keep) { ups = {}; idb('readwrite', function (st) { st.clear(); }).catch(function () {}); }
     try {
       localStorage.removeItem(DRAFT_KEY);
       Object.keys(localStorage).forEach(function (k) { if (k.indexOf('ed-up:') === 0) localStorage.removeItem(k); }); // older drafts
     } catch (e) { /* storage off */ }
   }
 
-  // After a save (or when the server is ahead of the live site), wait until the live file matches, then reload.
-  function waitForPublish(path, expected, msg, then) {
-    lock(msg);
-    bar.append(tool('Reload', 'Reload now', function () { location.reload(); }));
-    var started = Date.now();
-    (function poll() {
-      fetchServed(path).then(function (live) {
-        if (sameFile(live, expected)) return then ? (location.href = then) : location.reload();
-        if (Date.now() - started > 4 * 60e3) status.textContent = 'Still publishing after 4 minutes. Check that your deploy succeeded, then Reload.';
-        setTimeout(poll, 5000);
-      }, function () { setTimeout(poll, 5000); });
-    })();
+  /* ------------------------------------------------- publishing, checkpoints */
+  // A save is a commit; a deploy then makes it live. Until it is, the canvas shows the saved version, also
+  // after a reload, with a card that says how far the deploy is. Every save can be looked at again and put
+  // back: that is a new save, so going back can be undone, too.
+  var HISTORY = false, PUB_KEY = 'ed-publishing', looking = null, version = null, holding = null;   // holding: shows the version being published; no editing meanwhile
+  function readPub() { try { return JSON.parse(localStorage.getItem(PUB_KEY)); } catch (e) { return null; } }
+  function writePub(rec) { try { if (rec) localStorage.setItem(PUB_KEY, JSON.stringify(rec)); else localStorage.removeItem(PUB_KEY); } catch (e) { /* storage off */ } }
+
+  // A version of a page over the canvas, to look at only. files: site path → text that differs from the live site.
+  function showVersion(page, html, files, y) {
+    hideVersion();
+    version = versionFrame(page, html, files || {}, y || 0, 'Saved version of ' + pageLabel(page));
+    version.className = 'ed-version';
+    if (shell) { shell.over = version; shell.board.append(version); shell.layout(); } else document.body.append(version);
+  }
+  function hideVersion() {
+    $$('.ed-version', UI).forEach(function (n) { n.remove(); });      // also one a page before this one left there
+    version = null;
+    if (shell) shell.over = AG.view || null;
+  }
+  function placeY() { try { var s = JSON.parse(sessionStorage.getItem('ed-place') || 'null'); return s && s.p === PAGE ? s.y : 0; } catch (e) { return 0; } }
+
+  function pubCard(kids, state) {
+    $$('.ed-publish', UI).forEach(function (n) { n.remove(); });
+    var c = h('section', { className: 'ed-publish', 'data-ed-ui': '', 'data-state': state || '', 'aria-label': 'Publishing' }, kids);
+    (shell ? shell.root : document.body).append(c);
+    return c;
+  }
+  function pubBtn(label, fn, gold) { return h('button', { type: 'button', className: 'ed-btn' + (gold ? ' ed-btn--gold' : ''), textContent: label, on: { click: fn } }); }
+  // Asks how the deploy is going until it is over. o: { commit, at, title, live(): is it live? (or not given), done() }
+  function watchPublish(o) {
+    var at = o.at || Date.now(), info = { state: HISTORY ? 'queued' : 'unknown', steps: [] }, doneAt = 0, over = false;
+    var title = h('strong', { role: 'status' }), left = h('span', { className: 'ed-pub-left' }), bar = h('progress', { max: 100, value: 3 }), list = h('ol', {}), note = h('p', { className: 'ed-note' }), acts = h('p', { className: 'ed-ai-run' });
+    var card = pubCard([h('div', { className: 'ed-pub-head' }, [title, left]), bar, list, note, acts], 'running');
+    function draw() {
+      var s = info.steps || [], secs = (Date.now() - at) / 1000, usual = info.usual || 60, bad = info.state === 'failed';
+      function kind(n) { return /wrangler|deploy|publish|upload/i.test(n) ? 2 : /build|generate|commit/i.test(n) ? 1 : 0; }
+      var rows = [['Saved', 'done']].concat(['Getting ready', 'Building the pages', 'Putting it live'].map(function (label, i) {
+        var mine = s.filter(function (x) { return kind(x.name) === i && x.state !== 'skipped'; });
+        if (s.length && !mine.length) return null;
+        var has = function (st) { return mine.some(function (x) { return x.state === st; }); };
+        return [label, has('failed') ? 'failed' : info.state === 'done' || (mine.length && mine.every(function (x) { return x.state === 'done'; })) ? 'done'
+          : has('running') || has('done') || (!s.length && i === (info.state === 'unknown' ? 2 : 0)) ? 'running' : 'waiting'];
+      }).filter(Boolean));
+      if (info.state === 'done' && o.live) rows[rows.length - 1][1] = 'running';      // deployed, on its way to the network
+      list.replaceChildren.apply(list, rows.map(function (r) { return h('li', { 'data-s': r[1] }, [r[0], h('span', { className: 'ed-vh', textContent: ': ' + r[1] })]); }));
+      card.setAttribute('data-state', bad ? 'failed' : 'running');
+      title.textContent = bad ? 'It did not go live' : 'Publishing' + (o.title ? ': ' + o.title : '');
+      bar.hidden = bad;
+      bar.value = info.state === 'done' ? 97 : Math.min(95, Math.max(3, secs / usual * 100));
+      var rest = Math.ceil((usual - secs) / 5) * 5;
+      left.textContent = bad ? '' : info.state === 'done' ? 'almost there' : rest > 0 ? 'about ' + rest + ' seconds' : 'any moment now';
+      var broke = s.filter(function (x) { return x.state === 'failed'; })[0];
+      note.textContent = bad ? 'Your save is kept, and the site still shows the version before it. It stopped at “' + (broke ? broke.name : 'the deploy') + '”.'
+        : secs > 240 ? 'This takes longer than usual. Your save is kept. Check that your deploy works, then reload.'
+        : o.live ? 'Your changes are saved. You can edit again when this is done, and closing the page is fine.' : 'Your changes are saved. You can go on editing.';
+      if (bad && o.failed) o.failed();
+      var want = bad ? 'bad' : secs > 240 ? 'slow' : '';
+      if (acts.getAttribute('data-k') === want) return;
+      acts.setAttribute('data-k', want);
+      acts.replaceChildren.apply(acts, !want ? [] : [
+        bad && info.run && pubBtn('Try again', async function () {
+          this.disabled = true;
+          try { await api('publish', { run: info.run }); } catch (e) { note.textContent = 'Could not start it again: ' + e.message; return; }
+          at = Date.now(); info = { state: 'queued', steps: [], usual: info.usual }; draw();
+        }, true),
+        bad && HISTORY && pubBtn('Checkpoints', openHistory), pubBtn('Reload', function () { location.reload(); })].filter(Boolean));
+    }
+    async function poll() {
+      if (over || !card.isConnected) return;
+      var got = await Promise.all([
+        HISTORY ? api('publish' + (o.commit ? '?commit=' + o.commit : '')).catch(function () { return null; }) : null,
+        o.live ? o.live().catch(function () { return false; }) : null]);
+      if (over || !card.isConnected) return;
+      if (got[0]) info = got[0];
+      if (info.state === 'done') doneAt = doneAt || Date.now(); else doneAt = 0;
+      if (o.live ? got[1] : info.state === 'done') { over = true; card.setAttribute('data-state', 'done'); return o.done(); }
+      if (!o.live && info.state === 'unknown' && Date.now() - at > 9e4) { over = true; writePub(null); return card.remove(); }
+      draw();
+      setTimeout(poll, info.state === 'failed' ? 8000 : 2500);
+    }
+    var tick = setInterval(function () { if (over || !card.isConnected) clearInterval(tick); else draw(); }, 1000);
+    draw(); poll();
+  }
+  // Holds the editor, showing the saved version, until the live file matches; then reloads (or opens `then`).
+  // o: { commit, title, files: what was saved (site path → text), then, at, y }. expected null: ask the deploy only.
+  function waitForPublish(path, expected, o) {
+    var files = o.files || {}, y = o.y == null ? scrollY : o.y, rec = { commit: o.commit, at: o.at || Date.now(), title: o.title || '' };
+    if (o.commit) writePub(rec);
+    lock('Saved. Publishing…');
+    if (shell) shell.sheet('');
+    holding = function () {
+      if (files[PAGE] != null) showVersion(PAGE, files[PAGE], files, y);
+      else if (o.then && files[path] != null) showVersion(path, files[path], files, 0);
+    };
+    holding();
+    watchPublish({ commit: o.commit, at: rec.at, title: o.title, live: expected == null ? null : function () { return fetchServed(path).then(function (now) { return sameFile(now, expected); }); },
+      failed: function () { busy = false; status.textContent = 'Saved, but not live yet.'; },       // Checkpoints can go back from here
+      done: function () {
+        writePub(null);
+        try { sessionStorage.setItem('ed-live', JSON.stringify(rec)); } catch (e) { /* storage off */ }
+        if (o.then) location.href = o.then; else location.reload();
+      } });
+  }
+  function saved(files, commit, title) {                 // after a save: [{ path, content }] of this site
+    var by = {}, own = files.filter(function (f) { return f.content != null && !isTextPage(f.path); });
+    files.forEach(function (f) { if (f.content != null) by[f.path] = f.content; });
+    var w = own.filter(function (f) { return f.path === PAGE; })[0] || own.filter(function (f) { return /\.(html|css|js)$/.test(f.path); })[0] || files.filter(function (f) { return f.content != null; })[0];
+    keepPlace();
+    waitForPublish(w ? w.path : PAGE, w ? w.content : null, { commit: commit, title: title, files: by });
+  }
+  // On every page, once it is loaded: a deploy still going (this page is not part of it), or one that just ended.
+  function pubResume() {
+    var just = null, rec = readPub();
+    try { just = JSON.parse(sessionStorage.getItem('ed-live')); sessionStorage.removeItem('ed-live'); } catch (e) { /* storage off */ }
+    if (just) return pubDone(just);
+    if (!rec || !HISTORY) return;
+    if (Date.now() - rec.at > 15 * 60e3) return writePub(null);
+    watchPublish({ commit: rec.commit, at: rec.at, title: rec.title, done: function () { writePub(null); pubDone(rec, true); } });
+  }
+  function pubDone(rec, reload) {
+    var card = pubCard([h('div', { className: 'ed-pub-head' }, [h('strong', { role: 'status', textContent: 'It’s live' }), pubBtn('Close', function () { card.remove(); })]),
+      h('p', { className: 'ed-note', textContent: (rec.title ? rec.title + '. ' : '') + 'Visitors see it now.' }),
+      h('p', { className: 'ed-ai-run' }, [reload && pubBtn('Show it here', function () { keepPlace(); location.reload(); }, true),
+        HISTORY && rec.commit && pubBtn('Undo this save', function () { card.remove(); undoSave(rec.commit); }), HISTORY && pubBtn('Checkpoints', function () { card.remove(); openHistory(); })].filter(Boolean))], 'done');
+    if (!reload) setTimeout(function () { if (!card.matches(':hover, :focus-within')) card.remove(); }, 20000);
+  }
+
+  function savedTitle(t) {
+    var m;
+    if ((m = /^Edit (\S+\.\w+(?:, \S+)*)$/.exec(t))) { var p = m[1].split(', '); return 'Edited ' + p.slice(0, 3).map(function (f) { return /\.html$/.test(f) ? pageLabel(f) : DATA_FILES[f] || f; }).join(', ') + (p.length > 3 ? ' and ' + (p.length - 3) + ' more' : ''); }
+    if ((m = /^New page (\S+\.html)$/.exec(t))) return 'New page: ' + pageLabel(m[1]);
+    if ((m = /^Restore: (.*)$/.exec(t))) return 'Went back to: ' + savedTitle(m[1]);
+    return t;
+  }
+  function dayOf(d) {
+    var a = new Date(d).setHours(0, 0, 0, 0), days = Math.round((new Date().setHours(0, 0, 0, 0) - a) / 864e5);
+    return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : new Date(d).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'long', year: days > 300 ? 'numeric' : undefined });
+  }
+  function timeOf(d) { return new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+  function verName(v) { return v.names.length ? '“' + v.names[0] + '”' : savedTitle(v.title); }
+
+  function openHistory() {
+    if (agentBusy()) return;
+    var n = pending(), head = '', page = 0, last = '', first = true, people = {};
+    var name = h('input', { type: 'text', placeholder: 'e.g. Before the new homepage', maxLength: 60, 'aria-label': 'Name of the checkpoint' });
+    var said = h('p', { className: 'ed-note', role: 'status', textContent: n ? 'A checkpoint holds what is saved. Your ' + n + ' unsaved edit' + (n > 1 ? 's are' : ' is') + ' not in it: press Save first.' : 'Every save is kept below by itself. Name one to find it easily.' });
+    var add = pubBtn('Save checkpoint', async function () {
+      add.disabled = true;
+      try { var c = await api('history/checkpoint', { name: name.value }); name.value = ''; said.textContent = 'Checkpoint “' + c.name + '” saved.'; restart(); }
+      catch (e) { said.textContent = e.message; }
+      add.disabled = false;
+    }, true);
+    name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
+    var list = h('div', { className: 'ed-vers' }), more = pubBtn('Show older', load), look = h('div', { className: 'ed-looking' });
+    var d = drawer('Checkpoints', [look, h('div', { className: 'ed-ver-new' }, [name, add]), said, list, more]);
+    d.edClose = endLook;                                // closing it goes back to now
+    more.hidden = true;
+    function restart() { page = 0; last = ''; first = true; load(); }
+    async function load() {
+      more.disabled = true;
+      if (!page) list.replaceChildren(h('p', { className: 'ed-note', textContent: 'Loading…' }));
+      try {
+        var r = await api('history?page=' + (page + 1));
+        if (!page) { list.replaceChildren(); head = r.head; }
+        page++;
+        r.items.forEach(function (v) { people[v.by] = 1; });
+        r.items.forEach(function (v, i) {
+          var day = dayOf(v.when), now = first; first = false;
+          if (day !== last) { list.append(h('h3', { textContent: day })); last = day; }
+          var prev = now && r.items.slice(i + 1)[0];
+          list.append(h('article', { className: 'ed-ver', 'data-sha': v.sha }, [
+            h('div', {}, [h('strong', { textContent: savedTitle(v.title.replace(/ \[skip ci\]$/, '')) }), h('small', { textContent: timeOf(v.when) + (Object.keys(people).length > 1 ? ' · ' + v.by : '') + (now ? ' · newest' : '') })]),
+            v.names.length && h('p', { className: 'ed-ver-names' }, v.names.map(function (t) { return h('span', { textContent: t }); })),
+            h('p', { className: 'ed-ai-run' }, now ? [prev && pubBtn('Undo this save', function () { restore(prev, head); })].filter(Boolean)
+              : [pubBtn('Look', function () { lookAt(v, head, look); }), pubBtn('Go back to this', function () { restore(v, head); })])
+          ].filter(Boolean)));
+        });
+        if (!list.children.length) list.append(h('p', { className: 'ed-note', textContent: 'Nothing has been saved yet.' }));
+        more.hidden = !r.more; more.disabled = false;
+      } catch (e) { list.append(h('p', { className: 'ed-note', textContent: 'Could not load the saves: ' + e.message })); }
+    }
+    load();
+  }
+  function changeWords(files, dir) {                     // what going back does, in the words of the site
+    function names(what) { return files.filter(function (f) { return f.what === what && /\.html$/.test(f.path) && !isTextPage(f.path.slice(dir.length)); }).map(function (f) { return pageLabel(f.path.slice(dir.length)); }); }
+    var c = names('changed'), b = names('back'), r = names('removed'), other = files.length - c.length - b.length - r.length;
+    return [c.length && 'Pages that change: ' + c.join(', '), b.length && 'Pages that come back: ' + b.join(', '), r.length && 'Pages that go away: ' + r.join(', '),
+      other && other + ' other file' + (other > 1 ? 's' : '') + ' (styles, pictures, translations…)'].filter(Boolean);
+  }
+  async function lookAt(v, head, box, page) {
+    if (agentBusy()) return;
+    box.replaceChildren(h('p', { className: 'ed-note', textContent: 'Opening ' + verName(v) + '…' }));
+    try {
+      var r = v.diff = v.diff || await api('history/version?sha=' + v.sha), dir = r.dir;
+      var own = function (f) { return f.path.indexOf(dir) === 0 ? f.path.slice(dir.length) : ''; };
+      var pages = r.files.filter(function (f) { return /\.html$/.test(f.path) && own(f) && f.what !== 'removed'; }).map(own);
+      page = page || (pages.indexOf(PAGE) >= 0 ? PAGE : pages.filter(function (p) { return !isTextPage(p); })[0] || PAGE);
+      var parts = r.files.filter(function (f) { return own(f) && f.what !== 'removed' && /\.(css|js)$/.test(f.path); }).slice(0, 20).map(own), files = {};
+      v.text = v.text || {};
+      await Promise.all(parts.concat(pages.indexOf(page) >= 0 ? page : []).map(async function (p) {
+        files[p] = v.text[p] = v.text[p] != null ? v.text[p] : (await api('history/file?sha=' + v.sha + '&path=' + encodeURIComponent(dir + p))).content;
+      }));
+      if (!box.isConnected) return;
+      if (files[page] == null) files[page] = (await api('file?path=' + encodeURIComponent(page))).content;
+      looking = v;
+      setEditing(false);
+      showVersion(page, files[page], files, page === PAGE ? scrollY : 0);
+      refreshBar();
+      box.replaceChildren.apply(box, [h('strong', { textContent: 'You are looking at ' + verName(v) }), h('small', { textContent: dayOf(v.when) + ', ' + timeOf(v.when) + ' · ' + pageLabel(page) }),
+        h('ul', {}, (changeWords(r.files, dir).length ? changeWords(r.files, dir) : ['The site looks the same now.']).map(function (t) { return h('li', { textContent: t }); })),
+        pages.length > 1 && h('p', { className: 'ed-ai-run' }, pages.filter(function (p) { return !isTextPage(p); }).slice(0, 12).map(function (p) { var b = pubBtn(pageLabel(p), function () { lookAt(v, head, box, p); }); b.setAttribute('aria-pressed', String(p === page)); return b; })),
+        h('p', { className: 'ed-ai-run' }, [r.files.length && pubBtn('Go back to this', function () { restore(v, head); }, true), pubBtn('Back to now', endLook)].filter(Boolean))].filter(Boolean));
+      if (shell) shell.layout();
+      box.scrollIntoView({ block: 'nearest' });
+    } catch (e) { endLook(); box.replaceChildren(h('p', { className: 'ed-note', textContent: 'Could not open it: ' + e.message })); }
+  }
+  function endLook() {
+    if (!looking) return;
+    looking = null;
+    hideVersion();
+    $$('.ed-looking', UI).forEach(function (n) { n.replaceChildren(); });
+    if (holding) holding(); else if (!busy && src) setEditing(true);
+    if (shell) shell.layout();
+  }
+  async function undoSave(commit) {                      // back to the save before the newest one
+    try {
+      var r = await api('history');
+      if (!r.items[1] || r.items[0].sha !== commit) return openHistory();       // someone saved since: choose
+      restore(r.items[1], r.head);
+    } catch (e) { alert('Could not undo the save. ' + e.message); }
+  }
+  async function restore(v, head) {
+    syncUnits();
+    if (busy || agentBusy()) return;
+    if (pending()) return void modal('Save or discard first', [h('p', { textContent: 'You have ' + pending() + ' unsaved edit' + (pending() > 1 ? 's' : '') + '. They were made on the version you have now, so save them or discard them before you go back.' })]);
+    try { var r = v.diff = v.diff || await api('history/version?sha=' + v.sha); } catch (e) { return void alert('Could not open that version. ' + e.message); }
+    if (!r.files.length) return void modal('Nothing to change', [h('p', { textContent: 'The site already looks like that version.' })]);
+    modal('Go back to ' + verName(v) + '?', [h('p', { textContent: 'The site becomes what it was on ' + dayOf(v.when) + ', ' + timeOf(v.when) + '.' }),
+      h('ul', { className: 'ed-guide' }, changeWords(r.files, r.dir).map(function (t) { return h('li', { textContent: t }); })),
+      h('p', { className: 'ed-note', textContent: 'The version you have now stays in Checkpoints, so you can return to it.' })], async function () {
+      var out = await api('history/restore', { sha: v.sha, head: head, title: v.names[0] || v.title });
+      busy = true;
+      var own = out.files.filter(function (f) { return f.path.indexOf(r.dir) === 0; }).map(function (f) { return { path: f.path.slice(r.dir.length), what: f.what }; });
+      var there = own.filter(function (f) { return f.what !== 'removed' && /\.(html|css|js)$/.test(f.path) && !isTextPage(f.path); });
+      var w = there.filter(function (f) { return f.path === PAGE; })[0] || there[0], gone = own.some(function (f) { return f.path === PAGE && f.what === 'removed'; }), files = {};
+      await Promise.all(there.slice(0, 20).concat(w || []).map(async function (f) {
+        try { files[f.path] = (await api('history/file?sha=' + v.sha + '&path=' + encodeURIComponent(r.dir + f.path))).content; } catch (e) { /* the deploy still tells when it is live */ }
+      }));
+      looking = null;
+      $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
+      keepPlace();
+      waitForPublish(w ? w.path : '', w && files[w.path] != null ? files[w.path] : null, { commit: out.commit, title: 'Back to ' + verName(v), files: files, then: gone ? '/' : '' });
+    }, 'Go back');
   }
 
   function undo() {
@@ -2185,6 +2431,7 @@
     TEXT_PAGES = cfg.textPages || [];
     TEXT_ONLY = isTextPage(PAGE);
     AI_SERVER = cfg.ai || null;
+    HISTORY = !!cfg.history;
     AGENT_CMD = cfg.agentCommand || '';
     GLOBAL_BLOCKS = cfg.globalBlocks || [];
     UPLOAD_DIR = cfg.uploadDir || 'uploads';
@@ -2241,8 +2488,14 @@
       return lock(e.status === 400 || e.status === 404 ? 'This page can’t be edited. ' + e.message : 'Editor unavailable: ' + e.message);
     }
     var live = await fetchServed(PAGE);
-    if (!sameFile(live, f.content)) return waitForPublish(PAGE, f.content, 'A newer version of this page is still publishing. It will refresh by itself when live.');
     await loadUploads();
+    if (!sameFile(live, f.content)) {                    // saved, not live yet: show what was saved
+      var rec = readPub() || {}, now = {};
+      now[PAGE] = f.content;
+      return waitForPublish(PAGE, f.content, { commit: rec.commit, at: rec.at, title: rec.title, files: now, y: placeY() });
+    }
+    hideVersion();
+    if (!pending() && !readPub() && Object.keys(ups).length) clearDraft();      // those pictures are live now
     src = parseHtml(f.content);
     srcSha = f.sha;
     noteKeys(src.body);
@@ -2256,6 +2509,7 @@
     setEditing(true);
     if (shell) { shell.root.classList.remove('ed-wait'); openDesign(); leftTab(); shell.layout(); }
     backToPlace();
+    pubResume();
     if (shell && shell.narrow() && $('.ed-welcome', UI)) shell.sheet('right');
   }
 
@@ -2375,6 +2629,7 @@
   }
   function openAgent(text) {
     AG.text = typeof text === 'string' ? text : '';
+    endLook();
     $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
     if (!AG.el) {
       AG.el = h('aside', { className: 'ed-drawer ed-agent', 'data-ed-ui': '' }, [h('div', { className: 'ed-drawer__head' }), h('div', { className: 'ed-drawer__body ed-agent-help' })]);
@@ -2442,14 +2697,13 @@
       var files = AG.files.map(function (f) { html += f.content; return { path: f.path, content: f.content, sha: AG.shas[f.path] }; });
       AG.mine.forEach(function (f) { if (f.content != null && !by[AG.dir + f.path]) { html += f.content; files.push({ path: AG.dir + f.path, content: f.content, sha: f.sha }); } });
       Object.keys(ups).forEach(function (p) { if (html.indexOf(p) >= 0) files.push({ path: AG.dir + p, base64: ups[p].b64 }); });
-      await api('agent/save', { files: files, message: 'Claude: ' + String(title || 'edit the site').slice(0, 150) });
+      var done = await api('agent/save', { files: files, message: 'Claude: ' + String(title || 'edit the site').slice(0, 150) });
     } catch (e) { busy = false; refreshBar('Not saved: ' + e.message); throw e; }
-    clearDraft();
-    var seen = AG.files.filter(function (f) { return f.path.indexOf(AG.dir) === 0 && /\.(html|css|js)$/.test(f.path) && !isTextPage(f.path.slice(AG.dir.length)); });
-    var watch = seen.filter(function (f) { return f.path === AG.dir + PAGE; })[0] || seen[0];
+    clearDraft(true);
+    var own = files.filter(function (f) { return f.path.indexOf(AG.dir) === 0; }).map(function (f) { return { path: f.path.slice(AG.dir.length), content: f.content }; });
     AG.files = null; AG.state = '';
-    if (watch) waitForPublish(watch.path.slice(AG.dir.length), watch.content, 'Saved. Publishing… this page refreshes by itself when it’s live (about a minute).');
-    else setTimeout(function () { location.reload(); }, 1500);
+    agentHide();
+    saved(own, done.commit, 'Claude: ' + String(title || 'edit the site').slice(0, 80));
     return {};
   }
 
@@ -2468,16 +2722,34 @@
     if (html == null) return refreshBar('That page is not part of this site’s files.');
     AG.mine.forEach(function (f) { if (f.content != null && now[AG.dir + f.path] == null) now[AG.dir + f.path] = f.content; });
     var y = AG.view && AG.page === page ? AG.y || 0 : page === PAGE ? scrollY : 0;    // stay where you were looking
+    AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
+    var files = {};
+    Object.keys(now).forEach(function (p) { if (p.indexOf(AG.dir) === 0) files[p.slice(AG.dir.length)] = now[p]; });
+    var old = AG.view, fresh = versionFrame(page, html, files, y, 'Claude’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
+    fresh.className = 'ed-agent-view';
+    AG.view = fresh;
+    if (old) {                                          // the last one stays in sight until this one is drawn
+      fresh.classList.add('ed-agent-next');
+      var showNew = function () { old.remove(); fresh.classList.remove('ed-agent-next'); };
+      fresh.addEventListener('load', function () { setTimeout(showNew, 60); });
+      setTimeout(showNew, 2500);
+    }
+    if (shell) { shell.over = fresh; shell.board.append(fresh); shell.layout(); } else document.body.append(fresh);
+    refreshBar();
+  }
+  // A page as it would be with these files (site path → text), in a frame that can run its scripts but has
+  // no access to this site's sign-in or storage. mark: label what differs from mark.before.
+  function versionFrame(page, html, files, y, title, mark) {
     var d = parseHtml(html), base = new URL(servedUrl(page), location.origin).href;
     var data64 = function (type, s) { return 'data:' + type + ';charset=utf-8,' + encodeURIComponent(s); };
     var swap = function (sel, a, make) {
       $$(sel, d).forEach(function (n) {
         var u; try { u = new URL(n.getAttribute(a), base); } catch (e) { return; }
-        var p = AG.dir + decodeURIComponent(u.pathname).slice(1);
-        if (u.origin === location.origin && now[p] != null) n.setAttribute(a, make(now[p], u));
+        var p = decodeURIComponent(u.pathname).slice(1);
+        if (u.origin === location.origin && files[p] != null) n.setAttribute(a, make(files[p], u));
       });
     };
-    agentMarkNew(d, AG.text0[AG.dir + page]);
+    if (mark) agentMarkNew(d, mark.before);
     swap('link[rel~="stylesheet"][href]', 'href', function (css, u) {
       return data64('text/css', css.replace(/url\(\s*(["']?)(?!data:|#)([^"')]+)\1\s*\)/g, function (all, q, v) { try { return 'url("' + new URL(v, u).href + '")'; } catch (e) { return all; } }));
     });
@@ -2492,19 +2764,9 @@
       'addEventListener("scroll",tell,{passive:true,capture:true});addEventListener("resize",tell);addEventListener("load",function(){scrollTo({top:' + Math.round(y) + ',behavior:"instant"});var n=document.querySelector("[data-ed-now]");if(n){var r=n.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)n.scrollIntoView({block:r.height>innerHeight*.8?"start":"center",behavior:"instant"});}tell()});' +
       'addEventListener("click",function(e){var n=e.target.closest&&!e.target.closest("a[href]")&&e.target.closest("[data-e]"),o=document.querySelector("[data-ed-pick]");if(o)o.removeAttribute("data-ed-pick");pick=null;' +
       'if(n&&n!==o){n.setAttribute("data-ed-pick","");var k=n.getAttribute("data-e");pick={k:k,i:[].indexOf.call(document.querySelectorAll("[data-e=\\""+k+"\\"]"),n)}}tell()},true)})()';
-    AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
     d.head.prepend(h('script', { textContent: shim }), h('style', { textContent: '[data-ed-new]{outline:1px dashed #d99a00;outline-offset:3px}[data-ed-pick]{outline:2px solid #0b74de!important;outline-offset:2px!important}@keyframes ed-now{0%,60%{outline-color:#0b74de}to{outline-color:transparent}}[data-ed-now]{outline:3px solid transparent;outline-offset:3px;animation:ed-now 2.2s ease-out}' }));
     if (!$('base', d)) d.head.prepend(h('base', { href: base }));
-    var old = AG.view, fresh = h('iframe', { title: 'Claude’s version of ' + pageLabel(page), className: 'ed-agent-view', 'data-ed-ui': '', sandbox: 'allow-scripts', srcdoc: serialize(d) });
-    AG.view = fresh;
-    if (old) {                                          // the last one stays in sight until this one is drawn
-      fresh.classList.add('ed-agent-next');
-      var showNew = function () { old.remove(); fresh.classList.remove('ed-agent-next'); };
-      fresh.addEventListener('load', function () { setTimeout(showNew, 60); });
-      setTimeout(showNew, 2500);
-    }
-    if (shell) { shell.over = fresh; shell.board.append(fresh); shell.layout(); } else document.body.append(fresh);
-    refreshBar();
+    return h('iframe', { title: title, 'data-ed-ui': '', sandbox: 'allow-scripts', srcdoc: serialize(d) });
   }
   // The smallest elements that differ from what you had: they get a "Not saved yet" label.
   function agentMarkNew(d, before) {
@@ -2553,7 +2815,7 @@
   function agentHide() {
     $$('.ed-agent-view', UI).forEach(function (n) { n.remove(); });
     AG.view = null;
-    if (shell) shell.over = null;
+    if (shell) shell.over = version;
   }
 
   /* -------------------------------------------------------------- canvas */
@@ -3836,10 +4098,12 @@
     if (HOOKS.newPage) HOOKS.newPage(d, file, !!copy);     // e.g. drop a body class only the original page needs
     var html = serialize(d);
     refreshBar('Creating ' + file + '…');
-    try { await api('save', { files: [{ path: file, content: html }], message: 'New page ' + file }); }
+    try { var done = await api('save', { files: [{ path: file, content: html }], message: 'New page ' + file }); }
     catch (e) { refreshBar(); throw new Error('Could not create the page. ' + e.message); }
     try { localStorage.setItem(PAGES_KEY, JSON.stringify(myPages().concat(file))); } catch (e) { /* picker just won't list it */ }
-    waitForPublish(file, html, 'Created ' + file + '. It opens by itself when it’s live.', servedUrl(file));
+    var made = {};
+    made[file] = html;
+    waitForPublish(file, html, { commit: done.commit, title: 'New page: ' + pageLabel(file), files: made, then: servedUrl(file) });
   }
   function myPages() { try { return JSON.parse(localStorage.getItem(PAGES_KEY)) || []; } catch (e) { return []; } }
 
@@ -3917,7 +4181,7 @@
     'dialog.ed-shown{position:fixed!important;inset:16px 16px 84px!important;margin:auto!important;max-height:calc(100vh - 110px)!important;overflow:auto!important;z-index:2147482000!important;opacity:1!important;transform:none!important;box-shadow:0 0 0 100vmax rgba(20,15,10,.55)}',
     '.ed-lib{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ed-lib .ed-choice{cursor:grab;touch-action:none;min-height:44px;align-items:center}',
     '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
-    '.ed-agent[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{display:none}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}.ed-agent-view{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-agent-next{visibility:hidden}.ed-board{position:relative}.ed-board .ed-agent-view{position:absolute;inset:0 auto auto 0;z-index:1}',
+    '.ed-agent[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{display:none}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}:is(.ed-agent-view,.ed-version){position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-agent-next{visibility:hidden}.ed-board{position:relative}.ed-board :is(.ed-agent-view,.ed-version){position:absolute;inset:0 auto auto 0;z-index:1}',
     '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
     '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',
@@ -3951,6 +4215,8 @@
     // the workspace, in the window
     '.ed-shell-on{overflow:hidden!important}.ed-shell-on>body{padding:0!important;overflow:hidden!important}.ed-shell-on>body>:not([data-ed-ui]){display:none!important}',
     '.ed-shell{position:fixed;inset:0;z-index:2147482000;display:grid;grid-template:48px minmax(0,1fr)/248px minmax(0,1fr) 296px;background:#ececec;color:var(--ed-ink);font:13px/1.4 system-ui,sans-serif;letter-spacing:normal;text-align:left}.ed-top{grid-column:1/-1;background:#fff;border-bottom:1px solid var(--ed-line);z-index:2}',
+    '.ed-publish{position:fixed;left:50%;bottom:calc(var(--ed-bar,0px) + 20px);transform:translateX(-50%);z-index:2147483003;box-sizing:border-box;width:min(380px,calc(100vw - 24px));padding:14px 16px;border-radius:12px;background:#fff;color:#1e1e1e;font:13px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25),0 0 0 1px rgba(0,0,0,.08)}.ed-shell>.ed-publish{--ed-bar:0px}.ed-pub-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.ed-pub-head strong{font-size:14px;min-width:0;overflow-wrap:anywhere}.ed-pub-left{flex:none;color:#666;font-variant-numeric:tabular-nums}.ed-publish progress{display:block;width:100%;height:6px;margin:10px 0;accent-color:#0b74de}.ed-publish progress[hidden]{display:none}.ed-publish ol{list-style:none;margin:8px 0 0;padding:0}.ed-publish li{display:flex;gap:8px;align-items:center;padding:3px 0;color:#777}.ed-publish li::before{content:"";flex:none;box-sizing:border-box;width:14px;height:14px;border:2px solid #ccc;border-radius:50%}.ed-publish li[data-s=done]{color:#1e1e1e}.ed-publish li[data-s=done]::before{content:"✓";border:0;background:#1a7f4b;color:#fff;font:700 10px/14px system-ui;text-align:center}.ed-publish li[data-s=running]{color:#1e1e1e;font-weight:600}.ed-publish li[data-s=running]::before{border-color:#0b74de #cfe3fa #cfe3fa;animation:ed-spin 1s linear infinite}.ed-publish li[data-s=failed]::before{content:"!";border:0;background:#c0392b;color:#fff;font:700 10px/14px system-ui;text-align:center}@keyframes ed-spin{to{transform:rotate(1turn)}}.ed-publish .ed-note{margin:8px 0 0;opacity:1;color:#555}.ed-publish .ed-ai-run{margin:10px 0 0}.ed-publish .ed-ai-run:empty{display:none}.ed-publish .ed-btn{color:#1e1e1e;background:#fff;border-color:#d5d5d5}.ed-publish .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold);color:#fff}@media (max-width:899px){.ed-shell>.ed-publish{bottom:66px}}@media (prefers-reduced-motion:reduce){.ed-publish li::before{animation:none!important}}',
+    '.ed-ver-new{display:flex;gap:8px}.ed-ver-new input{flex:1;min-width:0;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:6px;font:14px system-ui,sans-serif}.ed-ver{padding:10px 0;border-top:1px solid var(--ed-line)}.ed-ver>div{display:grid;gap:2px}.ed-ver strong{font-weight:600;overflow-wrap:anywhere}.ed-ver small,.ed-looking small{color:#666}.ed-ver .ed-ai-run{margin:8px 0 0}.ed-ver-names{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0}.ed-ver-names span{padding:1px 8px;border-radius:9px;background:#dcebff;color:#0a5fb8;font-size:12px;font-weight:600}@media (min-width:900px){.ed-shell.ed-previewing:has(.ed-looking:not(:empty)){grid-template-columns:0 minmax(0,1fr) 420px}}.ed-looking{display:grid;gap:4px}.ed-looking:not(:empty){margin:0 0 14px;padding:12px;border-radius:8px;background:#eef5ff}.ed-looking ul{margin:4px 0;padding-left:18px}.ed-looking p{margin:4px 0 0}.ed-looking [aria-pressed=true]{background:#dcebff;border-color:#0b74de}',
     '.ed-side{background:#fff;min-height:0;display:flex;flex-direction:column}.ed-left{border-right:1px solid var(--ed-line)}.ed-right{border-left:1px solid var(--ed-line);width:auto!important}.ed-side__body,.ed-right .ed-drawer__body{flex:1;min-height:0;overflow:auto;padding:10px 12px 40px;overscroll-behavior:contain}.ed-left .ed-side__body{padding:8px}.ed-side h2{font:600 15px/1.3 system-ui,sans-serif;margin:4px 0 8px}.ed-side h3{font:600 12px/1.3 system-ui,sans-serif;margin:16px 0 8px}',
     '.ed-stage{grid-row:2;grid-column:2;overflow:auto;box-sizing:border-box;min-width:0}.ed-board{margin:0 auto;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12),0 6px 24px rgba(0,0,0,.08);overflow:hidden;overflow:clip}.ed-board iframe{display:block;border:0;max-width:none;transform-origin:0 0;background:#fff}',
     '.ed-previewing,.ed-focus{grid-template-columns:0 minmax(0,1fr) 0}.ed-previewing .ed-side,.ed-focus .ed-side{visibility:hidden;overflow:hidden;border:0}.ed-previewing .ed-tools{visibility:hidden}.ed-wait .ed-side{pointer-events:none;opacity:.6}',

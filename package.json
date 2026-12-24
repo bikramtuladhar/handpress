@@ -1,6 +1,6 @@
 {
   "name": "handpress",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Edit your hand-written static site in place, in the browser. Saves are git commits.",
   "type": "module",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "test:components": "node test/components.mjs",
     "test:workspace": "node test/workspace.mjs",
     "test:menu": "node test/menu.mjs",
+    "test:history": "node test/history.mjs",
     "demo:build": "node scripts/build-demo.mjs",
     "demo:deploy": "node scripts/build-demo.mjs && wrangler deploy --config demo/wrangler.jsonc"
   },

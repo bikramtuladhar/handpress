@@ -10,6 +10,7 @@
  *   GET  /api/pages         the pages in the repository (with newPages on)
  *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
  *   /api/agent              files for the owner's coding agent, and its save (see agent.js)
+ *   /api/publish, /api/history   how a deploy is going, earlier versions, going back (see history.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
@@ -17,6 +18,7 @@
 import { signSession, readSession, isAdmin, site, isEditable, isPage, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
 import { aiInfo, aiModels, aiAsk } from './ai.js';
 import { agent, isOwner } from './agent.js';
+import { history, publishing } from './history.js';
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -50,7 +52,7 @@ async function api(req, env, url) {
   // CSRF: the cookie is SameSite=Strict, and writes must be JSON, which a cross-site form cannot send.
   if (req.method === 'POST' && !String(req.headers.get('content-type')).startsWith('application/json')) throw fail(415, 'JSON only');
 
-  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', ai: aiInfo(env) });
+  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', ai: aiInfo(env), history: true });
 
   if (route === 'POST /api/login') {
     const { credential } = await req.json();
@@ -95,6 +97,13 @@ async function api(req, env, url) {
     const q = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await req.json();
     const out = await agent({ env, cfg, gh: (path, init) => gh(env, path, init), commit: (files, message, by) => commit(env, files, message, by) }, req.method, ag[1], q, email);
     return out instanceof Response ? out : json(out);
+  }
+
+  const hist = /^\/api\/(publish|history)(?:\/([a-z]+))?$/.exec(url.pathname);
+  if (hist && (req.method === 'GET' || req.method === 'POST')) {
+    const q = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await req.json();
+    const ctx = { env, gh: (path, init) => gh(env, path, init), land: (head, entries, message, by) => land(env, head, entries, message, by) };
+    return json(hist[1] === 'publish' ? await publishing(ctx, req.method, q) : await history(ctx, req.method, hist[2], q, email));
   }
 
   if (route === 'POST /api/save') {
@@ -144,8 +153,14 @@ async function commit(env, files, message, email, at = p => p) {
     else entry.content = f.content;
     tree.push(entry);
   }
+  return land(env, head, tree, message || `Edit ${files.map(f => f.path).join(', ')}`, email);
+}
+
+// Puts changed files on the branch as one commit on top of `head`.
+async function land(env, head, tree, message, email) {
+  const branch = env.GITHUB_BRANCH, baseTree = (await gh(env, `git/commits/${head}`)).tree.sha;
   const newTree = (await gh(env, 'git/trees', { method: 'POST', body: JSON.stringify({ base_tree: baseTree, tree }) })).sha;
-  const summary = String(message || `Edit ${files.map(f => f.path).join(', ')}`).slice(0, 200);
+  const summary = String(message).slice(0, 200);
   const c = await gh(env, 'git/commits', {
     method: 'POST',
     body: JSON.stringify({ message: `${summary}\n\nSaved from the site editor by ${email}`, tree: newTree, parents: [head] })

@@ -68,7 +68,7 @@ try {
   console.log('live copies, duplicate, reload and cross-page draft ok:', await saveLabel());
 
   // Undo the nav edit and redo it: shared ops undo like any other.
-  await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
   assert.doesNotMatch(await page.locator('nav[data-component="site-nav"]').textContent(), /About\sus/);
   await page.getByRole('button', { name: 'Redo' }).click(); await page.waitForLoadState('load'); await ready();
   assert.match(await page.locator('nav[data-component="site-nav"]').textContent(), /About\sus/);

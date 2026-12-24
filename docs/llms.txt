@@ -41,6 +41,9 @@ ADMIN_EMAILS. Sign-in needs a Google OAuth client with the site's origin as an a
 - GET  /api/me            {email} or 401
 - GET  /api/file?path=    {path, content, sha}; refuses anything off the allowlist
 - POST /api/save          {files:[{path, content|base64, sha}], message}; all files or none
+- GET  /api/publish?commit=  progress of that commit's deploy (GitHub Actions); POST {run} tries a failed one again
+- GET  /api/history       saves, newest first; /version?sha= what going back changes; /file?sha=&path= a text file as it was
+- POST /api/history/restore {sha, head, title}  puts the site's content back as a new commit; /checkpoint {name} tags the current one
 
 ## Keys
 

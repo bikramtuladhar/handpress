@@ -197,4 +197,49 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
   for (const [f, want] of [['ne/tour.html', true], ['ne/../admin.html', false], ['ne/a/b.html', false], ['fr/tour.html', false], ['tour.html', true], ['admin.html', false]]) assert.equal(isPage(f, cfg), want, f);
   assert.equal(isPage('ne/tour.html', { ...cfg, newPages: false }), false);
 }
+{ // deploys, versions and going back
+  const { history, publishing } = await import('./src/history.js');
+  const env = { GITHUB_BRANCH: 'main', SITE_DIR: 'public' }, id = c => c.repeat(40), A = id('a'), B = id('b'), FORK = id('f');
+  const blob = (path, sha) => ({ path, sha, type: 'blob', mode: '100644' });
+  const trees = {
+    [A]: [blob('public/index.html', '1'), blob('public/old.html', '2'), blob('public/editor.js', '3'), blob('worker/index.js', '4')],
+    [B]: [blob('public/index.html', '9'), blob('public/new.html', '8'), blob('public/editor.js', '7'), blob('worker/index.js', '6'), blob('.github/workflows/deploy.yml', '5')] };
+  const landed = [], posted = [];
+  const gh = async (path, init) => {
+    if (init?.method === 'POST') { posted.push([path, init.body && JSON.parse(init.body)]); return null; }
+    if (path.startsWith('git/ref/')) return { object: { sha: B } };
+    if (path.startsWith('git/commits/')) return { tree: { sha: path.slice(12) } };
+    if (path.startsWith('git/trees/')) return { tree: trees[path.slice(10, 50)] };
+    if (path.startsWith('compare/')) return { status: path.includes(FORK) ? 'diverged' : 'ahead' };
+    if (path.startsWith('contents/')) return { content: btoa('hi') };
+    if (path.startsWith('git/matching')) return [{ ref: 'refs/tags/checkpoint/17-Before-चाड', object: { sha: A } }];
+    const c = (sha, message) => ({ sha, commit: { message, author: { name: 'Bot', date: 'd' } } });
+    if (path.startsWith('commits')) return [c(B, 'Build [skip ci]'), c(id('c'), 'Edit index.html\n\nSaved from the site editor by me@x.com'), c(A, 'First')];
+    throw new Error('unexpected ' + path);
+  };
+  const go = (method, action, q = {}) => history({ env, gh, land: async (...a) => { landed.push(a); return { commit: 'n' }; } }, method, action, q, 'me@x.com');
+  const list = await go('GET');
+  assert.deepEqual(list.items.map(v => [v.title, v.by, v.names]), [['Edit index.html', 'me@x.com', []], ['First', 'Bot', ['Before चाड']]]);
+  const change = [['public/index.html', 'changed'], ['public/old.html', 'back'], ['public/new.html', 'removed']];
+  assert.deepEqual((await go('GET', 'version', { sha: A })).files.map(f => [f.path, f.what]), change, 'site content only: not the editor, the Worker or the workflow');
+  await go('POST', 'restore', { sha: A, head: B, title: 'First' });
+  assert.deepEqual(landed[0].slice(0, 3), [B, [['public/index.html', '1'], ['public/old.html', '2'], ['public/new.html', null]].map(([path, sha]) => ({ path, mode: '100644', type: 'blob', sha })), 'Restore: First']);
+  await assert.rejects(go('POST', 'restore', { sha: A, head: A }), e => e.status === 409);
+  for (const sha of [FORK, 'main', '../x', undefined]) await assert.rejects(go('POST', 'restore', { sha, head: B }), e => e.status === 404 || e.status === 400);
+  for (const path of ['worker/index.js', 'wrangler.jsonc', 'public/../wrangler.jsonc', 'public/a.jpg']) await assert.rejects(go('GET', 'file', { sha: A, path }), e => e.status === 400);
+  await assert.rejects(go('GET', 'file', { sha: FORK, path: 'public/index.html' }), e => e.status === 404);
+  assert.equal(landed.length, 1);
+  await go('POST', 'checkpoint', { name: ' Before: the "big" ../change ' });
+  assert.match(posted[0][1].ref, /^refs\/tags\/checkpoint\/\d+-Before-the-big-change$/); assert.equal(posted[0][1].sha, B);
+  await assert.rejects(go('POST', 'checkpoint', { name: '../..' }), e => e.status === 400);
+
+  const run = (sha, status, conclusion, n) => ({ id: n, head_sha: sha, status, conclusion, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:40Z' });
+  const pub = (runs, q = {}) => publishing({ env, gh: async p => p.endsWith('/jobs') ? { jobs: [{ steps: [{ name: 'Set up job', status: 'completed', conclusion: 'success' }, { name: 'Run build', status: 'in_progress' }] }] } : runs === 403 ? Promise.reject(new Error('GitHub 403: no')) : { workflow_runs: runs } }, 'GET', q);
+  const going = await pub([run(A, 'in_progress', null, 2), run(B, 'completed', 'success', 1)], { commit: A });
+  assert.deepEqual([going.state, going.usual, going.steps], ['running', 40, [{ name: 'Run build', state: 'running' }]]);
+  assert.equal((await pub([run(B, 'completed', 'success', 1)], { commit: A })).state, 'queued');
+  assert.equal((await pub([run(B, 'completed', 'success', 2), run(A, 'completed', 'cancelled', 1)], { commit: A })).state, 'done', 'the next save published this one, too');
+  assert.equal((await pub([run(A, 'completed', 'failure', 1)], { commit: A })).state, 'failed');
+  assert.equal((await pub(403)).state, 'unknown', 'a token that may not see Actions');
+}
 console.log('ok');

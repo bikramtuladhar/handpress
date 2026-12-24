@@ -31,7 +31,7 @@ or swap a photograph twice a year.
 Handpress keeps the HTML as the source of truth and teaches the browser to edit it.
 
 - **No templating.** Your markup is untouched except for a small `data-e` key per editable element.
-- **No database.** Files in git. Before Save the editor has its own Undo; after it, `git revert`. Backups are your repository.
+- **No database.** Files in git. Before Save the editor has its own Undo; after it, every save is a checkpoint you can look at and go back to. Backups are your repository.
 - **No build.** One JavaScript file, loaded only for signed-in editors. Visitors download nothing.
 - **Clean diffs.** A changed sentence is a one-line diff you can review in a pull request.
 - **The design can't drift.** New entries are copies of existing ones, so a client cannot invent a layout.
@@ -53,6 +53,8 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Images** | Click to replace (resized in the browser first) and edit the alt text. |
 | **Video and audio** | YouTube embeds take a new link; audio players take a new file (mp3, m4a, ogg). |
 | **Shared blocks** | Edit the header or footer once; it is written to every page. |
+| **Publishing** | After Save the canvas keeps showing the saved version, also after a reload, with a card that follows the deploy step by step until it is live. If a deploy fails, it says where it stopped and can try again. |
+| **Checkpoints** | Every save is listed, newest first. Look at an earlier version on the canvas, go back to it, undo the last save, or name one to find it later. Going back is a new commit with the old content (pages, styles, pictures, translations; never the Worker or its config), so it can be undone, too. |
 | **Components** | Mark any block `data-component="name"` (a nav, a footer, a call-to-action, a card used twice on one page) and every copy, on every page, stays the same: edit, duplicate or remove inside one copy and all of them change, live and on Save. Plain HTML, no build: visitors get static markup. |
 | **Page settings** | Title, meta description, and the text shown when the page is shared. |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
@@ -103,7 +105,8 @@ And a back end. On Cloudflare, point a Worker at `src/worker.js`:
 ```
 
 ```sh
-wrangler secret put GITHUB_TOKEN     # fine-grained, this repo only, Contents: read and write
+wrangler secret put GITHUB_TOKEN     # fine-grained, this repo only, Contents and Actions: read and write
+                                     # (Actions is for the deploy's progress and "Try again"; without it, progress is an estimate)
 wrangler secret put SESSION_SECRET   # openssl rand -hex 32
 wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed to edit
 ```

@@ -20,7 +20,7 @@ const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'exam
 const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 await ctx.addCookies([{ name: 'sess', value: await signSession('admin@example.com', 'testsecret'), url: B }, { name: 'ed', value: '1', url: B }]);
-await ctx.addInitScript(() => localStorage.setItem('ed-compact', '1'));
+await ctx.addInitScript(() => { try { localStorage.setItem('ed-compact', '1'); } catch { /* the locked frame of a saved version */ } });
 const page = await ctx.newPage();
 page.setDefaultTimeout(8000);
 const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -49,7 +49,7 @@ await page.locator('.ed-drawer button', { hasText: 'Close' }).click();
 await page.locator('[data-markets]').evaluate(el => el.scrollIntoView({ block: 'center' }));
 await page.locator('[data-markets] > li').first().locator('button[title="Remove"]').click();
 assert.equal(await markets(), 2, 'one removed');
-await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
+await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await markets(), 3, 'undo put the market back, and the new one is still there');
 console.log('data list handles, live redraw, undo ok');
 
@@ -60,7 +60,7 @@ await page.locator('main > section').nth(1).hover({ position: { x: 3, y: 3 } });
 await page.locator('.ed-item button', { hasText: '+' }).first().click();
 await page.locator('dialog .ed-choice', { hasText: 'Copy of this' }).click();
 assert.equal(await sections(), n0 + 1, 'section copied');
-await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
+await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await sections(), n0, 'and undone');
 
 // A click selects the picture in the card; Esc selects the card around it.
@@ -73,11 +73,11 @@ await pickCard();                                       // duplicate a product c
 await page.locator('.ed-item button[title="Duplicate this"]').click();
 await pickCard();                                       // remove the original card, then Undo, then Redo
 await page.locator('.ed-item button[title^="Remove"]').click();
-await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
+await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 1, 'undo brought the card back');
 await page.getByRole('button', { name: 'Redo' }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 0, 'redo removed it again');
-await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
+await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
 assert.match(await page.locator('[data-e="t2"]').textContent(), /Bread, very slowly/, 'draft survived the reloads');
 console.log('undo / redo / reload ok:', await saveLabel());
 await page.getByRole('button', { name: 'Site data' }).click();
@@ -138,7 +138,7 @@ const mode = m => page.locator(P + ` [data-m=${m}]`).click();
 const tried = async () => { try { await page.locator(P + ' button', { hasText: /^Keep$/ }).waitFor({ timeout: 8000 }); } catch { throw new Error('no AI version; the box says: ' + await page.locator(P).allTextContents()); } };
 const ask = async text => { await page.locator(P + ' textarea').fill(text); await page.keyboard.press('Enter'); };
 const keep = () => page.locator(P + ' button', { hasText: /^Keep$/ }).click();
-const undoOnce = async () => { await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready(); };
+const undoOnce = async () => { await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready(); };
 await page.locator('main h1').scrollIntoViewIfNeeded();
 await bar(/^AI$/);
 await ask('a short line about fresh bread');              // no key yet: the settings open first, once
