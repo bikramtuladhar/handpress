@@ -139,8 +139,8 @@
     try { var d = JSON.parse(localStorage.getItem(DRAFT_KEY)); if (d && d.pages) { d.redo = d.redo || []; d.hist = d.hist || []; d.comps = d.comps || []; d.made = d.made || {}; d.files = d.files || {}; return d; } } catch (e) { /* none or unreadable */ }
     return noDraft();
   }
-  // made: whole pages that wait in this browser: new ones, and ones taken over from Claude: page → { html, sha, seq, isNew }.
-  // Edits on top of them are ordinary ops. files: other files from Claude: repository path → { content, sha }.
+  // made: whole pages that wait in this browser: new ones, and ones taken over from the agent: page → { html, sha, seq, isNew }.
+  // Edits on top of them are ordinary ops. files: other files from the agent: repository path → { content, sha }.
   function noDraft() { return { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [], made: {}, files: {} }; }
   function newDrafts() { return Object.keys(draft.made).filter(function (p) { return draft.made[p].isNew; }); }
   function isDrafted(p) { return !!draft.made[p] || Object.keys(draft.files).length > 0; }
@@ -1071,7 +1071,7 @@
   }
   function refreshBar(msg) {
     if (!status) return;
-    agentSoon();
+    agentSoon(); workSoon();
     var n = pending(), pages = editedPages().filter(function (p) { return p !== PAGE; });
     if (msg != null) status.textContent = msg;
     else if (looking) status.textContent = 'An earlier version, to look at. Nothing has changed yet.';
@@ -1728,7 +1728,7 @@
         h('button', { type: 'button', className: 'ed-btn', textContent: onOk ? 'Cancel' : 'Close', on: { click: function () { d.close(); } } }),
         onOk && h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: okLabel || 'Apply', on: { click: async function () {
           this.disabled = true;
-          try { await onOk(); d.close(); } catch (e) { alert(e.message); this.disabled = false; }
+          try { await onOk(); d.close(); d.remove(); } catch (e) { alert(e.message); this.disabled = false; }
         } } })
       ])
     ]);
@@ -1740,7 +1740,7 @@
   function drawer(title, body) {
     $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
     endLook();
-    if (AG.el) AG.el.hidden = true;                      // still there: Claude may be working in it
+    if (AG.el) AG.el.hidden = true;
     if (!shell) panel = null;
     var d = h('aside', { className: 'ed-drawer', 'data-ed-ui': '' }, [
       h('div', { className: 'ed-drawer__head' }, [h('h2', { textContent: title }),
@@ -1765,7 +1765,7 @@
       ['Move and arrange', ['Drag ⠿ to move a block. The blue line shows where it will land.', 'Drag its edges to resize it. Esc selects the block around it.', '“Layers” lists everything, also what is hidden or inside a pop-up. Drag to reorder, double-click to rename, use the eye to hide.', 'To place something anywhere, open Position and choose “Moves freely”.'],
         [['Open Layers', left('layers')]]],
       ['Change how it looks', ['Select a block: its size, spacing, colours and layout are in the panel.', 'In the phone view, style changes apply to phones only.']],
-      hasAgent() && ['Let AI do it', ['It works with your own Claude Code, Codex or opencode, inside this browser. Choose which one in the Agent panel.', 'Select one thing, say what you want, and choose how much may change: only this block, everything inside it, or only its words. For bigger work, such as several pages, write it in the Agent panel.', 'The result shows on the page first. Save it, change it by hand, or discard it.'],
+      hasAgent() && ['Let AI do it', ['It works with your own Claude Code, Codex or opencode, in its own terminal beside the page. The Agent panel opens it.', 'Select one thing, say what you want, and choose how much may change: only this block, everything inside it, or only its words. Then put the request in the terminal and press Enter. For bigger work, such as several pages, just type it there.', 'The result shows on the page first. Save it, change it by hand, or discard it.'],
         [['Ask AI', function () { askFor(pinned); }], ['Open Agent', function () { openAgent(); }]]],
       ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. It is a draft that only you see: work on it as long as you like, then press Save and tick it to publish. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
         [NEW_PAGES && ['New page', newPage], ['Page settings', openPagePanel], Object.keys(DATA_FILES).length && ['Site data', function () { openDataPanel(); }]]],
@@ -2128,7 +2128,7 @@
       if (!files.length && keeps) { busy = false; return refreshBar('Nothing published. ' + (keeps > 1 ? 'Your drafts are' : 'Your draft is') + ' still here.'); }
       if (!files.length) { clearDraft(); busy = false; return refreshBar(); }
       var news = newDrafts().filter(function (p) { return !out.kept[p]; }), title = news.length === 1 && names.length === 1 ? 'New page ' + news[0] : 'Edit ' + names.join(', ');
-      var done = await (dir == null ? api('save', { files: files, message: title })     // pages and data only; what Claude made may be any file
+      var done = await (dir == null ? api('save', { files: files, message: title })     // pages and data only; what the agent made may be any file
         : api('agent/save', { files: files.map(function (f) { return { path: f.repo ? f.path : dir + f.path, sha: f.sha, content: f.content, base64: f.base64 }; }), message: title }));
       clearDraft(true);
       keepDrafts(out.kept, dir);
@@ -2494,8 +2494,8 @@
     try { if (localStorage.getItem('ed-ai')) { localStorage.removeItem('ed-ai'); indexedDB.deleteDatabase('ed-ai-vault'); } } catch (e) { /* storage off */ }   // API keys of earlier versions
     Object.keys(draft.made).forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
     TEXT_ONLY = isTextPage(PAGE);
-    HISTORY = !!cfg.history;
     AGENT_CMD = cfg.agentCommand || '';
+    HISTORY = !!cfg.history;
     GLOBAL_BLOCKS = cfg.globalBlocks || [];
     UPLOAD_DIR = cfg.uploadDir || 'uploads';
     if (cfg.forceVisible) {                         // elements the site reveals on scroll must stay visible while editing
@@ -2577,28 +2577,30 @@
     backToPlace();
     pubResume();
     try { if (sessionStorage.getItem('ed-again')) { sessionStorage.removeItem('ed-again'); refreshBar('Drawn again.' + (pending() ? ' Your ' + pending() + ' unsaved edit' + (pending() > 1 ? 's are' : ' is') + ' still here.' : '')); } } catch (e) { /* storage off */ }
-    agentRestore();
     if (shell && shell.narrow() && $('.ed-welcome', UI)) shell.sheet('right');
   }
 
   /* --------------------------------------------------------------- agent */
-  // The owner's Claude Code. It runs in this browser, in Linux, in a page served by "handpress agent"
-  // on the owner's own computer (src/agent/) and shown here in a frame. That page gets the site's files
-  // with the unsaved edits, and hands back what Claude changed: shown over the canvas, then saved as
-  // one commit. While Claude has a copy, editing waits, so neither can overwrite the other.
-  var AGENT_URL = 'http://127.0.0.1:4117', AGENT_CMD = '', agentBtn = null;
-  var AG = {}, ME = Promise.resolve({}), isOwner = false;
+  // The owner's own Claude Code, Codex or opencode, in its own terminal. It runs in this browser, in Linux, in a page
+  // served by "handpress agent" on the owner's own computer (src/agent/) and shown here in a frame. The site's files
+  // are in that Linux, too (editor-agent.js keeps them in step): your unsaved edits go in, and what the tool changes
+  // shows over the canvas, to save as one commit, edit or discard. Meanwhile editing waits, so neither can
+  // overwrite the other.
+  var AGENT_URL = 'http://127.0.0.1:4117', AGENT_CMD = '', agentBtn = null, AG = {}, ME = Promise.resolve({}), isOwner = false;
+  var WORK = { dir: null, refused: [], say: '', err: '', timer: 0, job: null, drawn: '', calls: {}, n: 0 };
+  WORK.root = { onchange: null };
+  ['list', 'read', 'write', 'remove', 'flush'].forEach(function (op) { WORK.root[op] = function () {
+    var args = [].slice.call(arguments), n = PAGE + ' ' + (++WORK.n) + ' ' + Math.random();
+    return new Promise(function (ok, no) { WORK.calls[n] = { ok: ok, no: no }; agentTell('files', { n: n, op: op, args: args }); });
+  }; });
+  function agentTell(type, more) { if (AG.frame && AG.frame.contentWindow) AG.frame.contentWindow.postMessage(Object.assign({ handpress: 1, type: type }, more), AGENT_URL); }
   function hasAgent() { return isOwner; }                // its buttons are for the site's owner only
   function needsAgent(b) { b.classList.add('ed-needs-agent'); return b; }
-  function agentName() { return AG.name || 'Claude'; }   // whichever tool the panel works with
   try { var agHost = shell || window; AG = agHost.edAgent = agHost.edAgent || { state: '' }; } catch (e) { /* no workspace */ }
-  function agentTell(type, more) {
-    if (AG.up) AG.frame.contentWindow.postMessage(Object.assign({ handpress: 1, type: type }, more), AGENT_URL);
-  }
-  // Where you are looking, kept up to date in the panel, so Claude can start there instead of searching:
+  // Where you are looking, kept up to date in Linux, so the tool can start there instead of searching:
   // the page, the parts of it on screen, the selected element, and the style rules that reach it.
   var AGENT_PARTS = 'main section, main > *, body > header, body > footer, dialog[open]';
-  // Runs in this page, and as text inside Claude's version of it, so it uses nothing from out here.
+  // Runs in this page, and as text inside the tool's version of it, so it uses nothing from out here.
   function agentSeen(sel) {
     var all = Array.prototype.slice.call(document.querySelectorAll(sel)), out = [];
     all.forEach(function (n) {
@@ -2625,133 +2627,121 @@
     }
     return out.slice(-12);
   }
-  function agentContext(type, text) {
+  function agentContext() {
     var theirs = !!AG.view, d = theirs ? AG.doc : document, page = theirs ? AG.page : PAGE;
     var el = theirs ? agentEl(d, AG.pick) : pinned && pinned.isConnected ? pinned : null, k = el && keyOf(el);
     var rules = el && (theirs ? page === PAGE && agentEl(document, AG.pick) : el);
-    var c = { kept: !!AG.kept, drafts: DRAFTS, news: newDrafts(), page: page, title: pageLabel(page), unsaved: pending(), width: innerWidth, device: shell ? shell.device : '',
+    var c = { dir: AG.dir, page: page, title: pageLabel(page),
       view: (theirs ? AG.seen || [] : agentSeen(AGENT_PARTS)).map(function (at) {
         var n = agentEl(d, at), part = n && (n.closest(AGENT_PARTS) || n);
         return n && { key: at.k, i: +at.i || 0, name: layerName(part) };
       }).filter(Boolean),
       selection: el ? { key: k, i: $$('[data-e="' + k + '"]', d).indexOf(el), name: layerName(el), what: describe(el), css: rules ? agentCss(rules) : [] } : null };
-    var now = JSON.stringify(c);
-    if (type === 'context' && !text && now === AG.sent) return;
-    AG.sent = now;
-    c.text = text || ''; c.task = text && AG.task || '';
-    if (text) AG.text = AG.task = '';
-    agentTell(type, c);
+    if (!WORK.dir || !d || AG.dir == null) return;         // sent again once the files are there
+    var q = el && (theirs ? el : srcEl(k) || el).outerHTML.replace(/ data-ed-(new|now)=""/g, '');
+    WORK.dir.look(c, q && q.length > 3000 ? q.slice(0, 3000) + '…' : q).then(function (at) { if (at) agentTell('looking', { at: at }); }).catch(function () { /* the next scan says why */ });
   }
   var agentTimer = 0;
   function agentSoon() {
-    if (!AG.up || AG.el.hidden) return;
+    if (!WORK.dir) return;
     clearTimeout(agentTimer);
-    agentTimer = setTimeout(function () { agentContext('context'); }, 120);
+    agentTimer = setTimeout(agentContext, 120);
   }
-  function agentPicked(m) {                             // from Claude's version: a link, a click, or a scroll
+  function agentPicked(m) {                             // from the tool's version: a link, a click, or a scroll
     if (typeof m.edHref === 'string') agentShow(pageOfHref(m.edHref));
     else if (m.edAt) { AG.pick = m.edAt.pick; AG.seen = Array.isArray(m.edAt.seen) ? m.edAt.seen.slice(0, 3) : []; AG.y = +m.edAt.y || 0; agentSoon(); }
   }
   function agentNote() {
-    return AG.state === 'working' ? agentName() + ' is working on a copy. You can edit when it is done.'
-      : AG.state === 'ready' ? 'This is ' + agentName() + '’s version. Save it, edit it or discard it in the Agent panel.' : '';
+    return AG.state ? 'This is what your tool changed. Save it, edit it or discard it in the Agent panel.' : '';
   }
   function agentBusy() {                                // true: the caller must wait
     if (!agentNote()) return false;
     refreshBar(); openAgent();
     return true;
   }
-  function agentState(s) {
+  function agentState(s) {                              // 'ready': the tool's changes wait for the owner
     var was = AG.state;
-    AG.state = s === 'working' || s === 'ready' ? s : '';
-    agentBtn.textContent = 'Agent' + (s ? ' · ' + s : '');
+    AG.state = s;
+    agentBtn.textContent = 'Agent' + (s ? ' · changed' : '');
     if (busy || !src) return;                           // saving, or still loading
     if (AG.state && editing) setEditing(false);
     else if (was && !AG.state) { agentHide(); setEditing(true); }
     else refreshBar();
   }
-  // Every page has its own copy of the editor; the frame outlives them, so each copy takes over the listening.
+  // Every page has its own copy of the editor; the panel outlives them, so each copy takes it over.
   function agentListen() {
     var win = shell ? parent : window;
-    if (AG.on) { win.removeEventListener('message', AG.on); win.removeEventListener('beforeunload', AG.leave); }
+    if (AG.on) win.removeEventListener('message', AG.on);
     AG.on = function (e) {
-      var m = e.data;
+      var m = e.data, call;
       if (AG.view && e.source === AG.view.contentWindow) return agentPicked(m || {});
       if (!AG.frame || e.source !== AG.frame.contentWindow || e.origin !== AGENT_URL || !m || m.handpress !== 1) return;
-      var reply = function (job) {
-        job.then(function (r) { agentTell('reply', Object.assign({ re: m.type }, r)); }, function (x) { agentTell('reply', { re: m.type, error: x.message }); });
-      };
-      if (m.type === 'ready') { AG.up = true; AG.kept = !!AG.files && AG.state === 'ready'; AG.el.classList.add('ed-agent-up'); agentContext('hello', AG.text); }
-      else if (m.type === 'badge') { if (!AG.kept) agentState(m.text); }      // it is still starting: Claude's changes stay up
-      else if (m.type === 'name') { AG.name = String(m.name || '').slice(0, 30); agentHead(); refreshBar(); }
-      else if (m.type === 'kept') { AG.kept = false; reply(Promise.resolve(AG.files ? { site: agentCopy(), files: AG.files } : {})); }
-      else if (m.type === 'site') reply(agentSite());
-      else if (m.type === 'result') { AG.files = m.files; agentShow(); agentKeep(); }
-      else if (m.type === 'live') { AG.files = m.files; agentShow(/\.html$/.test(m.path) ? m.path.slice(AG.dir.length) : ''); }
-      else if (m.type === 'show') agentShow(m.path.slice(AG.dir.length));
-      else if (m.type === 'clear') agentDrop();
-      else if (m.type === 'save') reply(agentSave(m.title));
-      else if (m.type === 'adopt') reply(new Promise(function (ok) { ok(agentAdopt()); }));
+      if (m.type === 'ready') { agentTell('hello'); }
+      else if (m.type === 'busy') { AG.up = true; if (AG.el) { AG.el.classList.add('ed-agent-up'); $('.ed-agent-help', AG.el).hidden = true; } }
+      else if (m.type === 'up') { AG.up = true; if (AG.el) AG.el.classList.add('ed-agent-up'); if (!WORK.dir) workOpen(); }
+      else if (m.type === 'changed') { if (WORK.root.onchange) WORK.root.onchange(); }
+      else if (m.type === 'files' && (call = WORK.calls[m.n])) { delete WORK.calls[m.n]; if (m.error) call.no(new Error(m.error)); else call.ok(m.value); }
     };
-    AG.leave = function (e) { if (AG.state === 'working') e.preventDefault(); };
     win.addEventListener('message', AG.on);
-    win.addEventListener('beforeunload', AG.leave);
-    if (!AG.el) return;
-    agentHead();
+    var left = ''; try { left = localStorage.getItem('ed-agent-left'); } catch (e) { /* storage off */ }
+    if (!AG.el) { if (left) openAgent(); return; }      // the tool changed something that is not saved yet
+    if (AG.up) agentTell('hello');
+    agentHead(); workDraw();
     if (!AG.files) agentHide(); else if (AG.view && !AG.view.srcdoc) agentShow(AG.page);
     agentState(AG.state);
-    agentContext('hello');
   }
-  // task: how much may change. With one, the panel starts at once; without, the text waits in its box.
+  // task: how much may change.
   function openAgent(text, task) {
-    AG.text = typeof text === 'string' ? text : ''; AG.task = AG.text && task || '';
+    if (typeof text === 'string' && text) AG.ask = text + (task ? ' (This is about what I have selected: see .handpress/looking-at.md. ' + task + ')' : '');
     endLook();
     $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
     if (!AG.el) {
       AG.el = h('aside', { className: 'ed-drawer ed-agent', 'data-ed-ui': '' }, [h('div', { className: 'ed-drawer__head' }), h('div', { className: 'ed-drawer__body ed-agent-help' })]);
       agentHead();
       (shell ? shell.root : document.body).append(AG.el);
-      agentConnect();
-    } else if (AG.up) agentContext('context', AG.text);
+      WORK.drawn = '';
+    }
+    if (!AG.frame) agentConnect(); else { workDraw(); workAsk(); }
     AG.el.hidden = false;
     agentSoon();
     if (shell) shell.root.classList.remove('ed-focus');
   }
+  function workLeft(is) { try { if (is) localStorage.setItem('ed-agent-left', '1'); else localStorage.removeItem('ed-agent-left'); } catch (e) { /* storage off */ } }
+  function workAsk() { if (AG.ask && WORK.dir) { agentTell('ask', { text: AG.ask }); AG.ask = ''; } }
   function agentHead() {
-    $('.ed-drawer__head', AG.el).replaceChildren(h('h2', { textContent: 'Agent' + (AG.name ? ' · ' + AG.name : '') }),
+    $('.ed-drawer__head', AG.el).replaceChildren(h('h2', { textContent: 'Agent' }),
       h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { AG.el.hidden = true; } } }));
   }
   function agentConnect() {
     if (AG.frame) AG.frame.remove();
-    AG.up = false;
+    AG.up = false; workStop();
     AG.el.classList.remove('ed-agent-up');
-    var help = $('.ed-agent-help', AG.el), base = AGENT_CMD || 'npx handpress agent', mac = /Mac/.test(navigator.platform);
+    var help = $('.ed-agent-help', AG.el), base = AGENT_CMD || 'npx handpress agent', mac = /Mac/.test(navigator.platform), left = '';
+    try { left = localStorage.getItem('ed-agent-left'); } catch (e) { /* storage off */ }
     var command = function (cmd) {
       var copy = tool('Copy', 'Copy the command', function () { navigator.clipboard.writeText(cmd).then(function () { copy.textContent = 'Copied'; }); });
       return [h('code', { className: 'ed-agent-cmd', textContent: cmd }), copy];
     };
     help.replaceChildren(h('p', { role: 'status', textContent: 'Connecting to your computer…' }));
-    AG.frame = h('iframe', { title: 'Agent', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network; clipboard-write', src: AGENT_URL + '/' });
+    AG.frame = h('iframe', { title: 'Terminal', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network; clipboard-read; clipboard-write', src: AGENT_URL + '/' });
     AG.el.append(AG.frame);
     setTimeout(function () {
       if (AG.up) return;
-      var place = 'On this computer, open Terminal' + (AGENT_CMD ? '' : ' in the site’s folder');
-      help.replaceChildren(h('p', { textContent: 'Claude Code, Codex or opencode runs in this browser, through a small helper on your own computer. The helper is not answering.' }),
+      help.replaceChildren(h('p', { textContent: 'Claude Code, Codex or opencode runs here in a terminal, in a small Linux in this browser. A web page cannot give it an internet connection, so a small helper on this computer does that. The helper is not answering.' }),
         h('ol', { className: 'ed-guide' }, [
-          h('li', {}, [place + (mac ? ' and run this once. From then on the helper starts by itself:' : ' and run:')].concat(command(base + (mac ? ' install ' : ' ') + location.origin))),
+          h('li', {}, [mac ? 'On this computer, open Terminal and run this once. From then on the helper starts by itself:' : 'On this computer, open a terminal and run:'].concat(command(base + (mac ? ' install ' : ' ') + location.origin))),
           h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
-          h('li', {}, [mac ? 'When Terminal says it is running, ' : 'Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
+          h('li', {}, [mac ? 'When it says it is running, ' : 'Leave that window open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
         mac ? h('details', {}, [h('summary', { textContent: 'Run it only this time, or see what is wrong' }), h('p', { textContent: 'Only this time (leave Terminal open):' })].concat(command(base + ' ' + location.origin), h('p', { textContent: 'Installed, but not answering? This says why:' }), command(base + ' status'))) : '',
-        h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on the computer where the helper runs.' }));
-      if (AG.files) help.append(h('p', { textContent: 'The page shows ' + agentName() + '’s changes from before. They are not saved yet. You can save, edit or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
-        pubBtn('Save', function () { agentSave('').catch(function () { /* the bar says why */ }); }, true), DRAFTS && pubBtn('Edit it first', function () { try { agentAdopt(); } catch (e) { alert(e.message); } }), pubBtn('Discard', function () { agentDrop(); agentState(''); })]));
+        left ? h('p', {}, ['Your tool changed something that is not saved yet. It is kept in this browser and comes back once you connect. ', h('button', { type: 'button', className: 'ed-textlink', textContent: 'Do not open this by itself', on: { click: function () { workLeft(false); AG.el.hidden = true; } } })]) : '',
+        h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on this computer only.' }));
     }, 3000);
   }
   function full(f, dir) { return f.repo ? f.path : dir + f.path; }
-  // Everything Claude may see, as it would be if you saved now.
-  async function agentSite() {
+  // Everything the tool may see, as it would be if you saved now. again: the site itself is as it was the last time.
+  async function agentSite(again) {
     syncUnits();
-    var site = await api('agent'), text = {}, shas = {}, todo = site.files.slice(), rules = '';
+    var site = again && WORK.site || await api('agent'), text = {}, shas = {}, todo = site.files.slice(), rules = '';
     async function get(sha) {
       var r = await fetch('/api/agent/blob?sha=' + sha);
       if (!r.ok) throw new Error((await r.json().catch(function () { return {}; })).error || 'Could not read the site’s files');
@@ -2767,49 +2757,36 @@
       if (shas[full(f, site.dir)] !== f.sha) throw new Error(f.path + ' changed since you opened it. Reload the page, then ask again.');
       text[full(f, site.dir)] = f.content;
     });
-    AG.dir = site.dir; AG.text0 = text; AG.shas = shas; AG.mine = mine.files; AG.files = null; AG.kept = false;
-    AG.site = { dir: site.dir, media: site.media.concat(mine.files.filter(function (f) { return f.base64; }).map(function (f) { return site.dir + f.path; })), rules: rules,
-      globals: GLOBAL_BLOCKS, textPages: TEXT_PAGES, text: Object.keys(text) };
-    return agentCopy();
+    WORK.site = site;
+    AG.dir = site.dir; AG.text0 = text; AG.shas = shas; AG.mine = mine.files; AG.files = null;
+    return { dir: site.dir, media: site.media.concat(mine.files.filter(function (f) { return f.base64; }).map(function (f) { return site.dir + f.path; })), rules: rules,
+      globals: GLOBAL_BLOCKS, textPages: TEXT_PAGES, files: Object.keys(text).map(function (p) { return { path: p, content: text[p] }; }) };
   }
-  function agentCopy() { return Object.assign({}, AG.site, { files: AG.site.text.map(function (p) { return { path: p, content: AG.text0[p] }; }) }); }
-  // Claude's unsaved changes, kept in this browser like your own: they are still there after a reload.
-  function agentKeep() {
-    var k = AG.files && { dir: AG.dir, files: AG.files, text0: AG.text0, shas: AG.shas, mine: AG.mine, site: AG.site, page: AG.page, name: AG.name };
-    return idb('readwrite', function (st) { k ? st.put(k, 'site') : st.clear(); }, 'ed-agent').catch(function () { /* no IndexedDB */ });
-  }
-  async function agentRestore() {
-    var me = await ME, k = me.agent && await idb('readonly', function (st) { return st.get('site'); }, 'ed-agent').catch(function () {});
-    if (!k || !k.files || AG.files || AG.state || busy) return;
-    ['dir', 'files', 'text0', 'shas', 'mine', 'site', 'name'].forEach(function (n) { AG[n] = k[n]; });
-    agentState('ready');
-    agentShow(k.page === PAGE ? PAGE : '');
-    openAgent();
-  }
-  function agentDrop() { AG.files = null; AG.kept = false; agentKeep(); agentHide(); }
-  // One commit: Claude's files, and your unsaved edits to the files it left alone.
+  function agentDrop() { AG.files = null; agentHide(); }
+  // One commit: the tool's files, and your unsaved edits to the files it left alone.
   async function agentSave(title) {
     if (busy || !AG.files) throw new Error('There is nothing to save.');
     busy = true;
     refreshBar('Saving…');
     try {
-      var by = {}, html = '', news = newDrafts(), kept = {};      // your own drafts that Claude left alone stay drafts
+      var by = {}, html = '', news = newDrafts(), kept = {};      // your own drafts that the tool left alone stay drafts
       AG.files.forEach(function (f) { by[f.path] = true; });
       var files = AG.files.map(function (f) { html += f.content; return { path: f.path, content: f.content, sha: AG.shas[f.path] }; });
       AG.mine.forEach(function (f) { if (f.content != null && !by[full(f, AG.dir)]) { if (news.indexOf(f.path) >= 0) { kept[f.path] = { html: f.content, seq: 0, isNew: true }; return; } html += f.content; files.push({ path: full(f, AG.dir), content: f.content, sha: f.sha }); } });
       Object.keys(ups).forEach(function (p) { if (html.indexOf(p) >= 0) files.push({ path: AG.dir + p, base64: ups[p].b64 }); });
-      var done = await api('agent/save', { files: files, message: agentName() + ': ' + String(title || 'edit the site').slice(0, 150) });
+      var done = await api('agent/save', { files: files, message: 'Agent: ' + title.slice(0, 150) });
+      if (WORK.dir) await WORK.dir.taken(files, true).catch(function (e) { console.error(e); });      // it is saved; Linux catches up later
     } catch (e) { busy = false; refreshBar('Not saved: ' + e.message); throw e; }
     clearDraft(true);
     keepDrafts(kept, AG.dir);
     var own = files.filter(function (f) { return f.path.indexOf(AG.dir) === 0; }).map(function (f) { return { path: f.path.slice(AG.dir.length), content: f.content }; });
     AG.state = '';
     agentDrop();
-    saved(own, done.commit, agentName() + ': ' + String(title || 'edit the site').slice(0, 80));
+    saved(own, done.commit, 'Agent: ' + title.slice(0, 80));
     return {};
   }
 
-  // Claude's version becomes your own draft: change it by hand, then publish it with Save.
+  // The tool's version becomes your own draft: change it by hand, then publish it with Save.
   function agentAdopt() {
     if (busy || !AG.files) throw new Error('There is nothing to edit.');
     var was = JSON.stringify(draft), dir = AG.dir, first = '';
@@ -2829,7 +2806,115 @@
     return {};
   }
 
-  // Claude's version of a page, over the canvas. It has no access to this site's sign-in or storage:
+  /* ---- the files in the agent's Linux */
+  function workStop() { if (WORK.dir) WORK.dir.stop(); clearTimeout(WORK.timer); WORK.dir = WORK.both = null; WORK.calls = {}; WORK.shown = ''; if (AG.state) { agentDrop(); agentState(''); } }
+  async function workOpen() {
+    if (WORK.opening) return;
+    WORK.opening = true; WORK.err = ''; WORK.say = 'Bringing the site’s files…'; workDraw();
+    try {
+      var kit = await import('/editor-agent.js').catch(function () { throw new Error('This site does not have editor-agent.js yet. Run “npx handpress install” for it again, then deploy it.'); });
+      WORK.site = null;
+      WORK.dir = new kit.Work(WORK.root, location.origin);
+      await workSync();
+      if (WORK.dir) WORK.dir.watch(workScan);
+      if (WORK.dir && WORK.dir.conf) agentTell('filled');
+    } catch (e) { workStop(); WORK.err = e.message; }
+    WORK.opening = false; WORK.say = '';
+    workDraw(); agentSoon(); workAsk();
+  }
+  // One thing at a time, in order.
+  function workJob(fn) {
+    WORK.job = (WORK.job || Promise.resolve()).then(function () { return WORK.dir && fn(WORK.dir); }).catch(function (e) {
+      if (e.again) return workLater(5000);
+      WORK.err = e.message; workDraw();
+    });
+    return WORK.job;
+  }
+  function workLater(ms) { clearTimeout(WORK.timer); WORK.timer = setTimeout(workSync, ms); }
+  // The site with your unsaved edits → Linux. take: whose version of a file that changed in both places.
+  function workSync(take, again) { return workJob(async function (dir) {
+    if (busy || holding || looking || !src) return workLater(1500);      // saving, or an earlier version is up
+    WORK.sent = JSON.stringify(draft);
+    var both = await dir.sync(await agentSite(again), take);
+    WORK.both = both.length ? both : null; WORK.err = '';
+    if (both.length) { agentState('ready'); return workDraw(); }
+    agentTell('filled');                                  // the tool can start now
+    agentSoon();
+    await workShow(dir);
+  }); }
+  // The tool saved something.
+  function workScan() { return workJob(async function (dir) {
+    if (busy || holding || looking || WORK.both || !src) return;
+    if (!AG.state) {
+      if (!(await dir.changes()).files.length) return workShow(dir);
+      agentState('ready');                                // your own edits wait from here on; the last ones go along
+      WORK.sent = JSON.stringify(draft);
+      WORK.both = await dir.sync(await agentSite(true));
+      if (WORK.both.length) return workDraw();
+      WORK.both = null;
+    }
+    await workShow(dir);
+  }); }
+  async function workShow(dir) {
+    var got = await dir.changes(), sum = JSON.stringify(got.files);
+    WORK.refused = got.refused;
+    workLeft(got.files.length);
+    if (!got.files.length) { if (AG.files || AG.state) { WORK.shown = ''; agentDrop(); agentState(''); } return workDraw(); }
+    if (sum === WORK.shown && AG.view) return workDraw();
+    WORK.shown = sum;
+    AG.files = got.files;
+    agentState('ready');
+    agentShow(/\.html$/.test(got.newest) && got.newest.indexOf(AG.dir) === 0 ? got.newest.slice(AG.dir.length) : '');
+    workDraw();
+  }
+  // Your own edits go to Linux once you pause.
+  function workSoon() {
+    if (!WORK.dir || AG.state || busy || WORK.opening || JSON.stringify(draft) === WORK.sent) return;
+    clearTimeout(WORK.timer);
+    WORK.timer = setTimeout(function () { if (!AG.state && JSON.stringify(draft) !== WORK.sent) workSync('', true); }, 1200);
+  }
+  function workDo(what) { return workJob(async function (dir) {
+    if (!AG.files || busy) return;
+    if (what === 'drop') { await dir.discard(); WORK.shown = ''; agentDrop(); agentState(''); return workShow(dir); }
+    if (!(await dir.changes()).files.length) return workShow(dir);
+    AG.files = Object.keys(dir.shown).map(function (p) { return { path: p, content: dir.shown[p] }; });
+    await dir.settle();
+    var pages = AG.files.map(function (f) { var p = f.path.slice(AG.dir.length); return /\.html$/.test(p) ? pageLabel(p) : p; });
+    if (what === 'save') { await agentSave('edit ' + pages.slice(0, 3).join(', ') + (pages.length > 3 ? ' and ' + (pages.length - 3) + ' more' : '')); WORK.shown = ''; return workDraw(); }
+    var files = AG.files, last = Object.assign({}, dir.last);
+    await dir.taken(files);
+    try { agentAdopt(); } catch (e) { dir.last = last; await dir.noted(); throw e; }
+  }); }
+  function workDraw() {
+    if (!AG.el) return;
+    if (!AG.up) return;                                   // agentConnect() says what to do
+    var box = $('.ed-agent-help', AG.el), files = AG.state && !WORK.both && AG.files || [];
+    var sum = JSON.stringify([!!WORK.dir, WORK.err, WORK.say, WORK.both, WORK.refused, AG.page, files.map(function (f) { return f.path; })]);
+    if (sum === WORK.drawn) return;                        // buttons stay put under the pointer
+    WORK.drawn = sum;
+    var act = function (label, fn, gold) { return pubBtn(label, fn, gold); };
+    var name = function (p) { var own = p.indexOf(AG.dir) === 0 ? p.slice(AG.dir.length) : p; return /\.html$/.test(own) ? pageLabel(own) + ' (' + own + ')' : own; };
+    var out = [];
+    if (WORK.err) out.push(h('p', { className: 'ed-agent-err', role: 'alert', textContent: WORK.err }));
+    if (WORK.say) out.push(h('p', { role: 'status', textContent: WORK.say }));
+    if (WORK.err && !WORK.dir) out.push(h('p', { className: 'ed-ai-run' }, [act('Try again', workOpen, true)]));
+    if (WORK.both) {
+      out.push(h('p', { textContent: 'Changed both here and by your tool: ' + WORK.both.map(name).join(', ') + '. Which version do you want to go on with?' }),
+        h('p', { className: 'ed-ai-run' }, [act('The tool’s', function () { workSync('tool', true); }), act('Mine', function () { workSync('site', true); })]),
+        h('p', { className: 'ed-note', textContent: 'The other one is kept in Linux, in /work/.handpress/replaced.' }));
+    } else {
+      if (files.length) out.push(h('h3', { textContent: 'Changed, not saved yet' }), h('ul', { className: 'ed-agent-files' }, files.map(function (f) {
+        var own = f.path.slice(AG.dir.length);
+        return h('li', {}, [/\.html$/.test(own) ? h('button', { type: 'button', className: 'ed-textlink', textContent: name(f.path), 'aria-current': own === AG.page ? 'true' : 'false', on: { click: function () { agentShow(own); workDraw(); } } }) : name(f.path)]);
+      })), h('p', { className: 'ed-ai-run' }, [act('Save', function () { workDo('save'); }, true), DRAFTS && act('Edit it first', function () { workDo('edit'); }), act('Discard', function () { if (confirm('Put these files back as they were?')) workDo('drop'); })].filter(Boolean)),
+        h('p', { className: 'ed-note', textContent: 'Save when your tool is done. More changes show up here by themselves.' }));
+      if (WORK.refused.length) out.push(h('p', { className: 'ed-note', textContent: 'Not taken along: ' + WORK.refused.slice(0, 5).join(', ') + (WORK.refused.length > 5 ? ' and ' + (WORK.refused.length - 5) + ' more' : '') + '. Only the site’s text files are. Add pictures here, in the editor.' }));
+    }
+    box.hidden = !out.length;
+    box.replaceChildren.apply(box, out);
+  }
+
+  // The tool's version of a page, over the canvas. It has no access to this site's sign-in or storage:
   // nobody has looked at its scripts yet.
   function agentShow(page) {
     if (!AG.files) return;
@@ -2847,7 +2932,7 @@
     AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
     var files = {};
     Object.keys(now).forEach(function (p) { if (p.indexOf(AG.dir) === 0) files[p.slice(AG.dir.length)] = now[p]; });
-    var fresh = versionFrame(page, html, files, y, agentName() + '’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
+    var fresh = versionFrame(page, html, files, y, 'Your tool’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
     fresh.className = 'ed-agent-view';
     AG.view = fresh;
     fresh.classList.add('ed-agent-next');               // what was there stays in sight until this one is drawn
@@ -2873,7 +2958,7 @@
     };
     if (mark) agentMarkNew(d, mark.before);
     swap('script[src]', 'src', function (js) { return data64('text/javascript', js); });
-    swap('img[src]', 'src', function (svg) { return data64('image/svg+xml', svg); });      // drawn by Claude, not on the site yet
+    swap('img[src]', 'src', function (svg) { return data64('image/svg+xml', svg); });      // drawn by the tool, not on the site yet
     $$('img[src]', d).forEach(function (n) { var v = n.getAttribute('src').replace(/^\//, ''); if (upload(v)) n.setAttribute('src', liveUrl(v)); });
     var shim = '(function(){var s={getItem:function(){return null},setItem:function(){},removeItem:function(){},clear:function(){},key:function(){return null},length:0};' +
       '["localStorage","sessionStorage"].forEach(function(k){Object.defineProperty(window,k,{value:s})});Object.defineProperty(document,"cookie",{get:function(){return ""},set:function(){}});' +
@@ -2929,8 +3014,7 @@
   function refresh() {
     if (busy) return;
     ASSETS = {};
-    if (AG.files && AG.view) { agentShow(AG.page); return refreshBar('Drawn again. ' + agentName() + '’s changes are not saved yet.'); }
-    if (AG.state === 'working' && !shell) return refreshBar();
+    if (AG.files && AG.view) { agentShow(AG.page); return refreshBar('Drawn again. Your tool’s changes are not saved yet.'); }
     if (looking) endLook();
     syncUnits();
     try { sessionStorage.setItem('ed-again', '1'); } catch (e) { /* storage off */ }
@@ -2957,7 +3041,7 @@
       return inside;
     })(d.body);
   }
-  // Runs inside Claude's version: draws the labels over the page, so they change nothing in its layout.
+  // Runs inside the tool's version: draws the labels over the page, so they change nothing in its layout.
   function agentLabels() {
     var box = document.createElement('div'), pairs = [];
     box.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
@@ -3768,7 +3852,7 @@
   }
   // Asking the agent about a part of the page always works the same way: the box in the panel names what it
   // is about (the selected block, or a new section when nothing is selected) and how much may change. The
-  // Agent panel then runs it, on the owner's Claude Code, Codex or opencode, and shows the result to keep or not.
+  // Agent panel then has it ready to put in the owner's tool, and shows the result to keep or not.
   var ASK_MODES = { style: 'Only this', replace: 'Everything inside', edit: 'Only the words', 'in': 'Add inside', after: 'Add below' };
   var ASK_HINTS = { edit: 'e.g. shorter and friendlier', style: 'e.g. dark background, more space, rounded', replace: 'e.g. two columns, photo on the left', 'in': 'What should go here? e.g. three price cards', after: 'What should it be? e.g. a section with three price cards' };
   var ASK_TASKS = {
@@ -3978,7 +4062,8 @@
     'dialog.ed-shown{position:fixed!important;inset:16px 16px 84px!important;margin:auto!important;max-height:calc(100vh - 110px)!important;overflow:auto!important;z-index:2147482000!important;opacity:1!important;transform:none!important;box-shadow:0 0 0 100vmax rgba(20,15,10,.55)}',
     '.ed-lib{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ed-lib .ed-choice{cursor:grab;touch-action:none;min-height:44px;align-items:center}',
     '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
-    '.ed-agent[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{display:none}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}:is(.ed-agent-view,.ed-version){position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-agent-next{visibility:hidden}.ed-board{position:relative}.ed-board :is(.ed-agent-view,.ed-version){position:absolute;inset:0 auto auto 0;z-index:1}',
+    '.ed-agent-err{padding:8px 10px;border-radius:6px;background:#fdecea;color:#7a1c12}.ed-agent-files{margin:0 0 12px;padding-left:18px}.ed-agent-files [aria-current=true]{font-weight:600}',
+    '.ed-agent[hidden],.ed-agent-help[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{flex:none;max-height:45%;padding:10px 12px;border-bottom:1px solid var(--ed-line)}.ed-agent-up .ed-agent-help>*{margin:0 0 6px}.ed-agent-up .ed-agent-help>:last-child{margin:0}.ed-agent-up .ed-agent-help h3{display:inline;font-size:13px}.ed-agent-up .ed-agent-files{display:inline;padding:0;margin:0 0 0 8px}.ed-agent-up .ed-agent-files li{display:inline;margin-right:10px}.ed-agent-up .ed-agent-help .ed-ai-run{margin-top:8px}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}:is(.ed-agent-view,.ed-version){position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-agent-next{visibility:hidden}.ed-board{position:relative}.ed-board :is(.ed-agent-view,.ed-version){position:absolute;inset:0 auto auto 0;z-index:1}',
     '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
     '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',
@@ -4013,6 +4098,7 @@
     // the workspace, in the window
     '.ed-shell-on{overflow:hidden!important}.ed-shell-on>body{padding:0!important;overflow:hidden!important}.ed-shell-on>body>:not([data-ed-ui]){display:none!important}',
     '.ed-shell{position:fixed;inset:0;z-index:2147482000;display:grid;grid-template:48px minmax(0,1fr)/248px minmax(0,1fr) 296px;background:#ececec;color:var(--ed-ink);font:13px/1.4 system-ui,sans-serif;letter-spacing:normal;text-align:left}.ed-top{grid-column:1/-1;background:#fff;border-bottom:1px solid var(--ed-line);z-index:2}',
+    '@media (min-width:900px){:root:has(.ed-agent-up:not([hidden])) .ed-publish{left:calc((100vw - min(600px,45vw))/2)}}',
     '.ed-publish{position:fixed;left:50%;bottom:calc(var(--ed-bar,0px) + 20px);transform:translateX(-50%);z-index:2147483003;box-sizing:border-box;width:min(380px,calc(100vw - 24px));padding:14px 16px;border-radius:12px;background:#fff;color:#1e1e1e;font:13px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25),0 0 0 1px rgba(0,0,0,.08)}.ed-shell>.ed-publish{--ed-bar:0px}.ed-pub-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.ed-pub-head strong{font-size:14px;min-width:0;overflow-wrap:anywhere}.ed-pub-left{flex:none;color:#666;font-variant-numeric:tabular-nums}.ed-publish progress{display:block;width:100%;height:6px;margin:10px 0;accent-color:#0b74de}.ed-publish progress[hidden]{display:none}.ed-publish ol{list-style:none;margin:8px 0 0;padding:0}.ed-publish li{display:flex;gap:8px;align-items:center;padding:3px 0;color:#777}.ed-publish li::before{content:"";flex:none;box-sizing:border-box;width:14px;height:14px;border:2px solid #ccc;border-radius:50%}.ed-publish li[data-s=done]{color:#1e1e1e}.ed-publish li[data-s=done]::before{content:"✓";border:0;background:#1a7f4b;color:#fff;font:700 10px/14px system-ui;text-align:center}.ed-publish li[data-s=running]{color:#1e1e1e;font-weight:600}.ed-publish li[data-s=running]::before{border-color:#0b74de #cfe3fa #cfe3fa;animation:ed-spin 1s linear infinite}.ed-publish li[data-s=failed]::before{content:"!";border:0;background:#c0392b;color:#fff;font:700 10px/14px system-ui;text-align:center}@keyframes ed-spin{to{transform:rotate(1turn)}}.ed-publish .ed-note{margin:8px 0 0;opacity:1;color:#555}.ed-publish .ed-ai-run{margin:10px 0 0}.ed-publish .ed-ai-run:empty{display:none}.ed-publish .ed-btn{color:#1e1e1e;background:#fff;border-color:#d5d5d5}.ed-publish .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold);color:#fff}@media (max-width:899px){.ed-shell>.ed-publish{bottom:66px}}@media (prefers-reduced-motion:reduce){.ed-publish li::before{animation:none!important}}',
     '.ed-ver-new{display:flex;gap:8px}.ed-ver-new input{flex:1;min-width:0;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:6px;font:14px system-ui,sans-serif}.ed-ver{padding:10px 0;border-top:1px solid var(--ed-line)}.ed-ver>div{display:grid;gap:2px}.ed-ver strong{font-weight:600;overflow-wrap:anywhere}.ed-ver small,.ed-looking small{color:#666}.ed-ver .ed-ai-run{margin:8px 0 0}.ed-ver-names{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0}.ed-ver-names span{padding:1px 8px;border-radius:9px;background:#dcebff;color:#0a5fb8;font-size:12px;font-weight:600}@media (min-width:900px){.ed-shell.ed-previewing:has(.ed-looking:not(:empty)){grid-template-columns:0 minmax(0,1fr) 420px}}.ed-looking{display:grid;gap:4px}.ed-looking:not(:empty){margin:0 0 14px;padding:12px;border-radius:8px;background:#eef5ff}.ed-looking ul{margin:4px 0;padding-left:18px}.ed-looking p{margin:4px 0 0}.ed-looking [aria-pressed=true]{background:#dcebff;border-color:#0b74de}',
     '.ed-side{background:#fff;min-height:0;display:flex;flex-direction:column}.ed-left{border-right:1px solid var(--ed-line)}.ed-right{border-left:1px solid var(--ed-line);width:auto!important}.ed-side__body,.ed-right .ed-drawer__body{flex:1;min-height:0;overflow:auto;padding:10px 12px 40px;overscroll-behavior:contain}.ed-left .ed-side__body{padding:8px}.ed-side h2{font:600 15px/1.3 system-ui,sans-serif;margin:4px 0 8px}.ed-side h3{font:600 12px/1.3 system-ui,sans-serif;margin:16px 0 8px}',
@@ -4023,7 +4109,7 @@
     '.ed-draftrow{display:flex;gap:4px;align-items:center}.ed-draftrow .ed-btn{padding:3px 8px;font-size:12px}',
     '.ed-pagerow{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:7px 8px;border:0;border-radius:6px;background:none;color:inherit;font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pagerow:hover{background:#f2f2f2}.ed-pagerow[aria-current=true]{background:#dcebff;font-weight:600}.ed-pagerow span:not(.ed-i){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.ed-pagerow small{color:#0a5fb8}.ed-wide{width:100%}.ed-side .ed-btn{color:var(--ed-ink);border-color:var(--ed-line);background:#fff}.ed-side .ed-btn:hover{border-color:var(--ed-gold)}.ed-side .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold)}',
     '.ed-right .ed-slide{grid-template-columns:78px minmax(0,1fr) 58px;font-size:12px}.ed-right .ed-field>span{font-size:12px;font-weight:500;color:#555}.ed-right .ed-select{width:100%;border:1px solid var(--ed-line);height:32px}.ed-right .ed-seg button{font-size:12px;padding:6px 4px;margin:0}.ed-right summary{font-size:13px}.ed-left .ed-lib{gap:6px}.ed-left .ed-choice{padding:8px;font-size:12px;margin:0;min-height:36px}.ed-left .ed-choice .ed-thumb{--s:.079;height:52px}',
-    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}@media (min-width:900px){.ed-shell:has(>.ed-agent:not([hidden])){grid-template-columns:248px minmax(0,1fr) 420px}.ed-shell.ed-previewing:has(>.ed-agent:not([hidden])){grid-template-columns:0 minmax(0,1fr) 420px}}.ed-shell .ed-design{width:auto}.ed-nav,.ed-sheet-x{display:none}.ed-bar--top .ed-pagename{flex:none;max-width:150px}',
+    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}.ed-shell>.ed-agent.ed-agent-up{width:min(600px,45vw)}@media (min-width:900px){.ed-shell:has(>.ed-agent:not([hidden])){grid-template-columns:248px minmax(0,1fr) 420px}.ed-shell.ed-previewing:has(>.ed-agent:not([hidden])){grid-template-columns:0 minmax(0,1fr) 420px}.ed-shell:has(>.ed-agent-up:not([hidden])){grid-template-columns:248px minmax(0,1fr) min(600px,45vw)}.ed-shell.ed-previewing:has(>.ed-agent-up:not([hidden])){grid-template-columns:0 minmax(0,1fr) min(600px,45vw)}}.ed-shell .ed-design{width:auto}.ed-nav,.ed-sheet-x{display:none}.ed-bar--top .ed-pagename{flex:none;max-width:150px}',
     // narrow windows: the panels are sheets, opened from the tab bar
     // tablet: the open panel stands beside the page, which shrinks to fit; phone: it covers the lower half
     '@media (max-width:899px){.ed-shell,.ed-shell.ed-focus{grid-template:48px 34px minmax(0,1fr) 54px/minmax(0,1fr)}.ed-stage{grid-area:2/1/4/2}.ed-side{display:none}.ed-bar--top :is(.ed-tools,.ed-ai-btn,.ed-select){display:none}.ed-nav{grid-area:4/1/5/-1;display:flex;background:#fff;border-top:1px solid var(--ed-line);z-index:3}.ed-nav button{flex:1;display:grid;place-items:center;align-content:center;gap:2px;margin:0;padding:4px;border:0;background:none;color:#555;font:11px/1.2 system-ui,sans-serif;cursor:pointer}.ed-nav [aria-pressed=true]{color:#0a5fb8;font-weight:600;background:#eef5ff}.ed-sheet-x{border:0;margin:0;padding:0 14px;background:#fff;color:#0a5fb8;font:600 12px/1.2 system-ui,sans-serif;text-align:right;cursor:pointer}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right,.ed-shell:is([data-sheet=left],[data-sheet=right])>.ed-sheet-x{display:flex;justify-content:flex-end;align-items:center}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right{align-items:stretch;justify-content:flex-start}.ed-previewing>:is(.ed-nav,.ed-sheet-x,.ed-side){display:none!important}.ed-shell.ed-previewing{grid-template:48px 0 minmax(0,1fr) 0/minmax(0,1fr)}.ed-shell>.ed-drawer{width:min(420px,100vw);z-index:4;height:auto;left:auto;border-radius:0}:is(.ed-lib .ed-choice,.ed-layer){touch-action:pan-y}}',

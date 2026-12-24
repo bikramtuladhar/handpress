@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- *   handpress install <site-directory>          copy editor.js and admin.html into the site
+ *   handpress install <site-directory>          copy editor.js, editor-agent.js and admin.html into the site
  *   handpress keys "<glob>" [--global "header, footer"]   add the keys the editor edits by
  *   handpress components "<glob>" [--sync] [--from page.html]   check that shared components match, or make them
  *   handpress blank <page.html> [--title "My site"] [--kit landing]   a new page to build with the editor's AI
@@ -35,6 +35,11 @@ if (command === 'install') {
     fs.copyFileSync(path.join(here, '..', 'src', f), path.join(dest, f));
     console.log('wrote', path.join(dest, f));
   }
+  // For the Agent: loaded only when it is used. The keying rules and the agent's limits go in with it, minus their Node parts.
+  const src = f => fs.readFileSync(path.join(here, '..', 'src', f), 'utf8');
+  fs.writeFileSync(path.join(dest, 'editor-agent.js'), [src('sync.js'), src('lib.js').split('/*paths*/')[1].split('/*end*/')[0].replace(/^.*\n/, ''),
+    src('annotate.mjs').replace(/^import .*\n/gm, '').split("if (typeof process !== 'undefined'")[0]].join('\n'));
+  console.log('wrote', path.join(dest, 'editor-agent.js'));
   if (rest.includes('--php')) {                       // shared hosting: the server half goes in too
     const php = path.join(here, '..', 'php');
     fs.copyFileSync(path.join(php, 'api.php'), path.join(dest, 'api.php'));
@@ -140,7 +145,7 @@ a { color: var(--accent); }
       if (!r.installed) console.log(r.running ? 'Not installed. A helper is running in a Terminal window.' : 'Not installed.');
       else console.log(`${r.running?.service ? 'Running' : r.running ? 'Installed, but a helper in a Terminal window is running in its place' : 'Installed, but not running'}: Handpress ${r.version}${r.latest ? ` (${r.latest} is available: press Update in the Agent panel)` : r.latest === '' ? ', the newest version' : ''}\nServes: ${r.sites.join(', ')}\nLog: ${r.log}`);
     } else if (what === 'uninstall') {
-      console.log(await service().uninstall() ? 'Removed. It no longer starts by itself. Your chats and sign-ins stay in the browser.' : 'There was nothing to remove.');
+      console.log(await service().uninstall() ? 'Removed. It no longer starts by itself. The tools and their sign-ins stay in the browser.' : 'There was nothing to remove.');
     } else if (what === 'run') await serviceAt(more[0]).run();      // what macOS starts
     else if (what === 'check') { await check(); process.exit(0); }    // a new version, before it is used
     else {

@@ -13,7 +13,6 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chatgpt } from './chatgpt.mjs';
 import { PORT, relay } from './relay.mjs';
 
 const REPO = 'bikramtuladhar/handpress', ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -129,7 +128,7 @@ exit 1
     const had = !!settings() || fs.existsSync(plist);
     if (had) await stop();
     fs.rmSync(plist, { force: true }); fs.rmSync(dir, { recursive: true, force: true });
-    if (label === 'handpress.agent') { await chatgpt({ port }).forget(); fs.rmSync(path.join(os.homedir(), '.cache/handpress'), { recursive: true, force: true }); try { fs.rmdirSync(path.dirname(dir)); } catch { /* something else is in there */ } }
+    if (label === 'handpress.agent') { fs.rmSync(path.join(path.dirname(dir), 'chatgpt.json'), { force: true }); fs.rmSync(path.join(os.homedir(), '.cache/handpress'), { recursive: true, force: true }); try { fs.rmdirSync(path.dirname(dir)); } catch { /* something else is in there */ } }
     return had;
   }
 
@@ -155,6 +154,6 @@ export const serviceAt = dir => { const s = json(path.join(dir, 'agent.json')); 
 export async function check() {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const r = await relay({ sites: ['https://example.com'], port });
-  for (const p of ['/', '/panel.js', '/tools.js', '/chatgpt.svg', '/parse5/index.js', '/vm/web.mjs', '/xterm/lib/xterm.mjs', '/alpine.erofs', '/version']) if (!(await fetch(`http://127.0.0.1:${port}${p}`)).ok) throw new Error('missing ' + p);
+  for (const p of ['/', '/panel.js', '/tools.js', '/vm/web.mjs', '/xterm/lib/xterm.mjs', '/alpine.erofs', '/version']) if (!(await fetch(`http://127.0.0.1:${port}${p}`)).ok) throw new Error('missing ' + p);
   r.close();
 }

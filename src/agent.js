@@ -1,6 +1,6 @@
 /**
- * The Agent panel's back end. Claude Code itself runs in the owner's browser (src/agent/); this only
- * hands it the site's files and turns what it changed into one commit.
+ * The agent's back end. The tool itself runs in the owner's browser (src/agent/); this only
+ * hands out the site's files and turns what it changed into one commit.
  *
  *   GET  /api/agent             the text files it may see, with their shas, the media names and the rules
  *   GET  /api/agent/blob?sha=   one of those files

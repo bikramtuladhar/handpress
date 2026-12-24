@@ -1,7 +1,8 @@
 /**
  * Pages that are not published yet, in a real browser: a new page is a draft until Save, a draft can wait
- * while other edits go out, and Claude's version can be taken over and changed by hand. Set-up as in browser.mjs.
+ * while other edits go out, and the tool's version can be taken over and changed by hand. Set-up as in browser.mjs.
  */
+import { helper, disk as diskOf } from './linux.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { signSession } from '../src/lib.js';
@@ -50,16 +51,15 @@ console.log('a draft waits, then is published ok');
 await make('Oops'); await at(D('oops')); await left.getByRole('tab', { name: 'Pages' }).click();
 await left.getByRole('button', { name: /^Delete the draft/ }).click(); await at('/'); assert.equal(await left.getByTitle('/oops').count(), 0);
 
-// Claude's version, taken over: a changed page, a new one, styles, a script and a logo, all shown on the canvas
-await page.evaluate(async () => {
-  const site = await (await fetch('/api/agent')).json(), dir = site.dir, shas = {}, text0 = {};
-  for (const x of site.files) { shas[x.path] = x.sha; text0[x.path] = await (await fetch('/api/agent/blob?sha=' + x.sha)).text(); }
-  const index = text0[dir + 'index.html'].replace('Fresh bread', 'Claude’s bread'), files = [
-    { path: dir + 'index.html', content: index }, { path: dir + 'march.html', content: index.replace('Claude’s bread', 'March') },
-    { path: dir + 'style.css', content: text0[dir + 'style.css'] + '\nh1{color:rgb(1, 2, 3)}h1::after{content:url(yt.svg)}' }, { path: dir + 'yt.svg', content: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }];
-  await new Promise(ok => { const r = indexedDB.open('ed-agent', 1); r.onupgradeneeded = () => r.result.createObjectStore('u'); r.onsuccess = () => { const t = r.result.transaction('u', 'readwrite'); t.objectStore('u').put({ dir, files, text0, shas, mine: [], page: 'index.html', site: { dir, media: [], rules: '', globals: [], textPages: [], text: Object.keys(text0) } }, 'site'); t.oncomplete = () => { r.result.close(); ok(); }; }; });
-});
-await page.reload(); await page.locator('.ed-agent-help').getByRole('button', { name: 'Edit it first' }).click();
+// what a tool does in the Agent's Linux
+await helper(BASE); const disk = diskOf(page);
+const agent = page.locator('.ed-agent'), T = (await page.evaluate(() => fetch('/api/agent').then(r => r.json()))).dir;
+// the tool's version, taken over: a changed page, a new one, styles, a script and a logo, all shown on the canvas
+await bar.getByRole('button', { name: /^Agent/ }).click(); for (let i = 0; i < 200 && !await disk('AGENTS.md'); i++) await page.waitForTimeout(150);
+const index = (await disk(T + 'index.html')).replace('Fresh bread', 'Claude’s bread'), sheet = await disk(T + 'style.css');
+await disk(T + 'yt.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'); await disk(T + 'march.html', index.replace('Claude’s bread', 'March')); await disk(T + 'index.html', index);
+await disk(T + 'style.css', sheet + '\nh1{color:rgb(1, 2, 3)}h1::after{content:url(yt.svg)}'); await agent.locator('.ed-agent-files li').nth(3).waitFor();
+await agent.getByRole('button', { name: 'Edit it first' }).click();
 await at(D('index')); assert.match(await f.locator('h1').innerText(), /Claude’s bread/); assert.equal(await page.locator('.ed-agent-view').count(), 0);
 const look = () => f.locator('h1').evaluate(n => [getComputedStyle(n).color, getComputedStyle(n, '::after').content.slice(0, 18)]);
 assert.deepEqual(await look(), ['rgb(1, 2, 3)', 'url("data:image/sv'], 'its styles and its logo');
@@ -69,18 +69,14 @@ assert.equal(saves(), start + 2, 'nothing published yet');
 await save(); await box.locator('input').check(); await box.getByRole('button', { name: 'Publish' }).click(); await page.waitForTimeout(1500); await at('/about');
 assert.equal(saves(), start + 3); assert.match(read('index.html'), /Our bread/); assert.match(read('march.html'), /March/); assert.match(read('style.css'), /rgb\(1, 2, 3\)/); assert.ok(on('yt.svg'));
 
-// your own unfinished draft stays one when Claude's work is published
+// your own unfinished draft stays one when the tool's work is published
 await make('Mine'); await at(D('mine'));
-await page.evaluate(async () => {
-  const site = await (await fetch('/api/agent')).json(), dir = site.dir, shas = {}, text0 = {};
-  for (const x of site.files) { shas[x.path] = x.sha; text0[x.path] = await (await fetch('/api/agent/blob?sha=' + x.sha)).text(); }
-  const mine = [{ path: 'mine.html', content: JSON.parse(localStorage['ed-draft']).made['mine.html'].html }], files = [{ path: dir + 'about.html', content: text0[dir + 'about.html'].replace(/(<h1[^>]*>)[^<]*/, '$1About, by Claude') }];
-  await new Promise(ok => { const r = indexedDB.open('ed-agent', 1); r.onsuccess = () => { const t = r.result.transaction('u', 'readwrite'); t.objectStore('u').put({ dir, files, text0, shas, mine, page: 'about.html', site: { dir, media: [], rules: '', globals: [], textPages: [], text: Object.keys(text0) } }, 'site'); t.oncomplete = () => { r.result.close(); ok(); }; }; });
-});
-await page.reload(); await page.locator('.ed-agent-help').getByRole('button', { name: 'Save', exact: true }).click(); await page.waitForTimeout(2500);
+for (let i = 0; i < 60 && !await disk(T + 'mine.html'); i++) await page.waitForTimeout(150);
+await disk(T + 'about.html', (await disk(T + 'about.html')).replace(/(<h1[^>]*>)[^<]*/, '$1About, by Claude')); await agent.getByRole('button', { name: 'Save', exact: true }).click(); await page.waitForTimeout(2500);
 assert.equal(saves(), start + 4); assert.match(read('about.html'), /About, by Claude/); assert.equal(on('mine.html'), false, 'not published along');
 await page.goto(BASE + '/'); await at('/'); await left.getByRole('tab', { name: 'Pages' }).click(); await left.getByRole('button', { name: /^Delete the draft Mine/ }).click(); await page.waitForTimeout(300);
 await page.goto(BASE + '/api/draft?page=index.html'); await at('/');      // no draft left: the real page
-console.log('Claude’s version taken over ok');
+console.log('the tool’s version taken over ok');
 assert.deepEqual(errors, []);
 await browser.close();
+process.exit();

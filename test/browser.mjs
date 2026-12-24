@@ -97,7 +97,7 @@ assert.equal(idx.match(/class="card"/g).length, 3, 'card duplicated');
 assert.match(fs.readFileSync(SITE + 'about.html', 'utf8'), /est\. 2011/, 'footer written to the other page too');
 assert.match(fs.readFileSync(SITE + 'data.js', 'utf8'), /7am – 2pm/);
 console.log('commit:', fs.readFileSync(process.env.MOCK_LOG || '/tmp/mock-github.log', 'utf8').trim().slice(0, 150));
-// --- AI: every button of it hands the request to the Agent panel (test/agent.mjs and test/agent-tools.mjs) ---
+// --- AI: every button of it hands the request to the Agent panel (test/agent.mjs) ---
 await ready();
 const P = '.ed-askai';                                // the AI box in the panel
 const bar = t => page.locator('.ed-bar button', { hasText: t }).click();

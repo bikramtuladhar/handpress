@@ -4,6 +4,7 @@
  * Same set-up as test/browser.mjs (which edits in the page itself, as on a site that forbids frames).
  *   BASE=http://localhost:8787 node test/workspace.mjs
  */
+import { helper, inPanel, disk as diskOf } from './linux.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { signSession } from '../src/lib.js';
@@ -16,8 +17,6 @@ await ctx.addInitScript(() => {
   let hooks;                                          // the example's own hooks, plus the two this test needs
   Object.defineProperty(window, 'EDITOR_HOOKS', { get: () => hooks, set: v => { hooks = { ...v, forms: {}, newPage: d => d.body.setAttribute('data-new', '') }; } });
 });
-// a stand-in for the helper's page: it keeps what the editor sends it
-await ctx.route('http://127.0.0.1:4117/**', r => r.fulfill({ contentType: 'text/html', body: `<p>Agent</p><script>got = []; addEventListener('message', e => got.push(e.data)); parent.postMessage({ handpress: 1, type: 'ready' }, '*')</script>` }));
 const page = await ctx.newPage(), errors = [];
 page.setDefaultTimeout(8000);
 page.on('pageerror', e => errors.push(e.message));
@@ -59,7 +58,12 @@ await shot('sections');
 await pick('Empty section');
 assert.equal(await f.locator('main > section').nth(1).locator('[data-e-box]').count(), 1);
 // AI: each request goes to the Agent, with what is selected and how much may change
-const sent = async text => { let m; for (let i = 0; i < 60 && !m; i++) { await page.waitForTimeout(100); m = await page.frames().find(x => /:4117/.test(x.url()))?.evaluate(t => got.find(g => g.text === t), text).catch(() => null); } assert.ok(m, 'sent: ' + text); return m; };
+await helper(BASE); const disk = diskOf(page);
+const sent = async text => {
+  let task = ''; for (let i = 0; i < 260 && !(task = await inPanel(page, () => window.test.asked)).startsWith(text); i++) await page.waitForTimeout(150);
+  assert.ok(task.startsWith(text), task); await page.waitForTimeout(1500);   // Linux may know the file before for one more second
+  const at = await disk('.handpress/looking-at.md'), m = /## Selected\n\n(.*?): .*data-e="([^"]+)"/.exec(at); return { task, at, key: m?.[2] };
+};
 const askAi = async (text, mode, go) => {
   if (mode) await page.locator('.ed-askai button', { hasText: mode }).click();
   await page.locator('.ed-askai textarea').fill(text); await page.locator('.ed-askai .ed-btn', { hasText: go || 'Go' }).click();
@@ -67,12 +71,12 @@ const askAi = async (text, mode, go) => {
 };
 let m = await askAi('three facts', null, 'Fill');
 assert.match(m.task, /Add this inside the selected element/);
-assert.equal(m.selection.key, await f.locator('main > section').nth(1).locator('[data-e-box]').getAttribute('data-e'));
+assert.equal(m.key, await f.locator('main > section').nth(1).locator('[data-e-box]').getAttribute('data-e'));
 await f.locator('main h1').click();
-m = await askAi('kinder', 'Its words'); assert.match(m.task, /only the words/); assert.equal(m.selection.name, 'Heading: Bread, slowly');
+m = await askAi('kinder', 'Its words'); assert.match(m.task, /only the words/); assert.match(m.at, /## Selected\n\nHeading: Bread, slowly/);
 m = await askAi('darker', 'Its look'); assert.match(m.task, /only how the selected element itself looks/);
 await f.locator('main h1').click(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
-m = await askAi('two columns', 'Everything inside'); assert.match(m.task, /everything inside it, and nothing outside/); assert.notEqual(m.selection.name, 'Heading: Bread, slowly');
+m = await askAi('two columns', 'Everything inside'); assert.match(m.task, /everything inside it, and nothing outside/); assert.doesNotMatch(m.at, /## Selected\n\nHeading: Bread, slowly/);
 m = await askAi('a map', 'Add below'); assert.match(m.task, /directly after the selected one/);
 assert.equal(await page.locator('.ed-bar button', { hasText: /^Save/ }).innerText(), 'Save (1)', 'asking changes nothing by itself');
 console.log('empty section, AI requests go to the Agent ok');
@@ -173,3 +177,4 @@ for (const [width, height] of [[820, 1100], [390, 844]]) {
 console.log('tablet and phone ok');
 assert.deepEqual(errors, []);
 await browser.close();
+process.exit();

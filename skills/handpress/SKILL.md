@@ -30,7 +30,7 @@ merging it.
 npx handpress install ./public        # the directory the site is served from
 ```
 
-This writes `editor.js` and `admin.html` next to the site. Commit them.
+This writes `editor.js`, `editor-agent.js` and `admin.html` next to the site. Commit them.
 
 ### 2. Key the pages
 
@@ -128,10 +128,11 @@ rewriting. The site needs no AI keys: see `AGENT_OWNER` below.
 Pages generated from others (translations) go in `textPages` as well as `pages`: words only, and the
 site's build must read edited words back before regenerating.
 
-AI is for the site's owner, on the Worker only: Claude Code, Codex or opencode, on the owner's own plan
-(opencode: free models, or their opencode account), running in the owner's browser. Set `AGENT_OWNER` to their email, and have them run
-`npx handpress agent install https://their-site` once on their Mac (elsewhere, `npx handpress agent https://their-site`, left running): see “The agent” in the README. The panel
-can change the site or only chat about it, and lists the models each tool offers. Other editors, and
+AI is for the site's owner, on the Worker only: their own Claude Code, Codex or opencode, in a terminal in the **Agent**
+panel. Set `AGENT_OWNER` to their email, and have them run `npx handpress agent install https://their-site` once on their
+Mac (elsewhere `npx handpress agent https://their-site`, left running). The tool runs in Linux in their browser; the helper
+is its internet connection and answers on that computer only. They sign in on the tool's own screen and see its changes
+on the page, to save, edit or discard: see “The agent” in the README. Chrome or Edge on a computer. Other editors, and
 sites on the PHP back end, have the editor without AI.
 
 To let the owner add pages, set `"newPages": true` in `EDITOR` (PHP: `'new_pages' => true`): the
