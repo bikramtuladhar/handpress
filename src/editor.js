@@ -453,6 +453,7 @@
 
   /* Icons: 16 × 16 strokes. */
   var ICONS = {
+    refresh: 'M13 8a5 5 0 1 1-1.600-3.670M13 2.500v2.700h-2.700',
     clock: 'M8 2.500a5.500 5.500 0 100 11 5.500 5.500 0 000-11zM8 5v3.200l2.200 1.300',
     menu: 'M3 4.5h10M3 8h10M3 11.5h10', select: 'M4 2.5l8.5 5-3.8 1-1.9 3.6z', text: 'M3.5 4.5v-1h9v1M8 3.5v9M6.3 12.5h3.4',
     image: 'M2.5 3h11v10h-11zM2.8 11l3.2-3.4 2.4 2.3 1.8-1.7 3 2.8M10.4 5.6v.1', box: 'M5 2v12M11 2v12M2 5h12M2 11h12',
@@ -731,6 +732,7 @@
         ['Page settings', openPagePanel],
         Object.keys(DATA_FILES).length ? ['Site data', function () { openDataPanel(); }] : false,
         NEW_PAGES ? ['New page', newPage] : false,
+        ['Refresh: draw the page again', refresh],
         HISTORY ? ['Checkpoints: earlier versions', openHistory] : false,
         null,
         ['Guide', openGuide],
@@ -760,7 +762,7 @@
       h('span', { className: 'ed-group ed-devices', role: 'group', 'aria-label': 'Screen size' }, [
         dev('desktop', 'Desktop', 'Desktop'), dev('tablet', 'Tablet', 'Tablet, 820 px'), dev('phone', 'Phone', 'Phone, 390 px. Style changes made here apply to phones only')]),
       zoomer,
-      h('span', { className: 'ed-group ed-end' }, [undoBtn, redoBtn, HISTORY && itool('clock', 'Checkpoints', 'Checkpoints: every save, and the way back', openHistory),
+      h('span', { className: 'ed-group ed-end' }, [undoBtn, redoBtn, itool('refresh', 'Refresh', 'Refresh: draw the page again. Unsaved changes stay', refresh), HISTORY && itool('clock', 'Checkpoints', 'Checkpoints: every save, and the way back', openHistory),
         aiBtn, agentBtn, editBtn, saveBtn])
     ]);
     shell.top.replaceChildren(bar);
@@ -1046,6 +1048,7 @@
         undoBtn,
         redoBtn,
         editBtn,
+        tool('Refresh', 'Draw the page again. Unsaved changes stay', refresh),
         HISTORY ? tool('Checkpoints', 'Every save, and the way back', openHistory) : null,
         tool('Discard', 'Throw away all unsaved edits', discard),
         saveBtn,
@@ -1736,7 +1739,7 @@
     var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl+';
     function left(t) { return function () { if (shell) leftTab(t); else if (t === 'add') openLibrary(); else openLayers(); }; }
     var words = ['Words and pictures', ['Click any text and type. Shift+Enter starts a new line.', 'Right-click anything for its font, size, colours, alignment and corners. Select words first to style only those.', 'Copy style and Paste style, in the same menu, make one thing look like another.', 'Shift + right-click opens the browser’s own menu, for spelling.', 'Click a picture to select it, and again to replace it or describe it.']];
-    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. The number on Save shows how many.', 'Save publishes all of them, on every page. A card shows how far it is, also after a reload: usually under a minute.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.', HISTORY ? 'Every save is a checkpoint. Open Checkpoints to look at an earlier version, go back to it, or give one a name. Going back is a save, too, so you can undo it.' : ''], HISTORY && [['Open Checkpoints', openHistory]]];
+    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. Claude’s unsaved changes do, too. If something looks wrong or missing, press Refresh (the round arrow): the page is drawn again and nothing is lost. The number on Save shows how many.', 'Save publishes all of them, on every page. A card shows how far it is, also after a reload: usually under a minute.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.', HISTORY ? 'Every save is a checkpoint. Open Checkpoints to look at an earlier version, go back to it, or give one a name. Going back is a save, too, so you can undo it.' : ''], HISTORY && [['Open Checkpoints', openHistory]]];
     if (TEXT_ONLY) return [['This is a translated page', ['Click any text to change its words.', 'The layout, pictures and sections follow the original page. Change them there.', 'Need another wording? Select a text and ask AI.']], saving];
     return [
       words,
@@ -2473,7 +2476,8 @@
     addEventListener('submit', function (e) { if (editing) e.preventDefault(); }, true);
     addEventListener('pagehide', syncUnits);
 
-    api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; $$('.ed-ask-agent', UI).forEach(function (n) { n.hidden = false; }); agentListen(); } }, function () {});
+    ME = api('me').catch(function () { return {}; });
+    ME.then(function (me) { if (me.agent) { agentBtn.hidden = false; $$('.ed-ask-agent', UI).forEach(function (n) { n.hidden = false; }); agentListen(); } });
     refreshBar('Loading…');
     var f;
     try {
@@ -2510,6 +2514,8 @@
     if (shell) { shell.root.classList.remove('ed-wait'); openDesign(); leftTab(); shell.layout(); }
     backToPlace();
     pubResume();
+    try { if (sessionStorage.getItem('ed-again')) { sessionStorage.removeItem('ed-again'); refreshBar('Drawn again.' + (pending() ? ' Your ' + pending() + ' unsaved edit' + (pending() > 1 ? 's are' : ' is') + ' still here.' : '')); } } catch (e) { /* storage off */ }
+    agentRestore();
     if (shell && shell.narrow() && $('.ed-welcome', UI)) shell.sheet('right');
   }
 
@@ -2519,7 +2525,7 @@
   // with the unsaved edits, and hands back what Claude changed: shown over the canvas, then saved as
   // one commit. While Claude has a copy, editing waits, so neither can overwrite the other.
   var AGENT_URL = 'http://127.0.0.1:4117', AGENT_CMD = '', agentBtn = null;
-  var AG = {};
+  var AG = {}, ME = Promise.resolve({});
   try { var agHost = shell || window; AG = agHost.edAgent = agHost.edAgent || { state: '' }; } catch (e) { /* no workspace */ }
   function agentTell(type, more) {
     if (AG.up) AG.frame.contentWindow.postMessage(Object.assign({ handpress: 1, type: type }, more), AGENT_URL);
@@ -2558,7 +2564,7 @@
     var theirs = !!AG.view, d = theirs ? AG.doc : document, page = theirs ? AG.page : PAGE;
     var el = theirs ? agentEl(d, AG.pick) : pinned && pinned.isConnected ? pinned : null, k = el && keyOf(el);
     var rules = el && (theirs ? page === PAGE && agentEl(document, AG.pick) : el);
-    var c = { page: page, title: pageLabel(page), unsaved: pending(), width: innerWidth, device: shell ? shell.device : '',
+    var c = { kept: !!AG.kept, page: page, title: pageLabel(page), unsaved: pending(), width: innerWidth, device: shell ? shell.device : '',
       view: (theirs ? AG.seen || [] : agentSeen(AGENT_PARTS)).map(function (at) {
         var n = agentEl(d, at), part = n && (n.closest(AGENT_PARTS) || n);
         return n && { key: at.k, i: +at.i || 0, name: layerName(part) };
@@ -2609,21 +2615,22 @@
       var reply = function (job) {
         job.then(function (r) { agentTell('reply', Object.assign({ re: m.type }, r)); }, function (x) { agentTell('reply', { re: m.type, error: x.message }); });
       };
-      if (m.type === 'ready') { AG.up = true; AG.el.classList.add('ed-agent-up'); agentContext('hello', AG.text); }
-      else if (m.type === 'badge') agentState(m.text);
+      if (m.type === 'ready') { AG.up = true; AG.kept = !!AG.files && AG.state === 'ready'; AG.el.classList.add('ed-agent-up'); agentContext('hello', AG.text); }
+      else if (m.type === 'badge') { if (!AG.kept) agentState(m.text); }      // it is still starting: Claude's changes stay up
+      else if (m.type === 'kept') { AG.kept = false; reply(Promise.resolve(AG.files ? { site: agentCopy(), files: AG.files } : {})); }
       else if (m.type === 'site') reply(agentSite());
-      else if (m.type === 'result') { AG.files = m.files; agentShow(); }
+      else if (m.type === 'result') { AG.files = m.files; agentShow(); agentKeep(); }
       else if (m.type === 'live') { AG.files = m.files; agentShow(/\.html$/.test(m.path) ? m.path.slice(AG.dir.length) : ''); }
       else if (m.type === 'show') agentShow(m.path.slice(AG.dir.length));
-      else if (m.type === 'clear') { AG.files = null; agentHide(); }
+      else if (m.type === 'clear') agentDrop();
       else if (m.type === 'save') reply(agentSave(m.title));
     };
-    AG.leave = function (e) { if (AG.state) e.preventDefault(); };
+    AG.leave = function (e) { if (AG.state === 'working') e.preventDefault(); };
     win.addEventListener('message', AG.on);
     win.addEventListener('beforeunload', AG.leave);
     if (!AG.el) return;
     agentHead();
-    if (!AG.files) agentHide();
+    if (!AG.files) agentHide(); else if (AG.view && !AG.view.srcdoc) agentShow(AG.page);
     agentState(AG.state);
     agentContext('hello');
   }
@@ -2662,6 +2669,8 @@
           h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
           h('li', {}, ['Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
         h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on the computer where the helper runs.' }));
+      if (AG.files) help.append(h('p', { textContent: 'The page shows Claude’s changes from before. They are not saved yet. You can save or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
+        pubBtn('Save', function () { agentSave('').catch(function () { /* the bar says why */ }); }, true), pubBtn('Discard', function () { agentDrop(); agentState(''); })]));
     }, 3000);
   }
   // Everything Claude may see, as it would be if you saved now.
@@ -2682,10 +2691,26 @@
       if (shas[site.dir + f.path] !== f.sha) throw new Error(f.path + ' changed since you opened it. Reload the page, then ask again.');
       text[site.dir + f.path] = f.content;
     });
-    AG.dir = site.dir; AG.text0 = text; AG.shas = shas; AG.mine = mine.files; AG.files = null;
-    return { dir: site.dir, media: site.media.concat(mine.files.filter(function (f) { return f.base64; }).map(function (f) { return site.dir + f.path; })), rules: rules,
-      globals: GLOBAL_BLOCKS, textPages: TEXT_PAGES, files: Object.keys(text).map(function (p) { return { path: p, content: text[p] }; }) };
+    AG.dir = site.dir; AG.text0 = text; AG.shas = shas; AG.mine = mine.files; AG.files = null; AG.kept = false;
+    AG.site = { dir: site.dir, media: site.media.concat(mine.files.filter(function (f) { return f.base64; }).map(function (f) { return site.dir + f.path; })), rules: rules,
+      globals: GLOBAL_BLOCKS, textPages: TEXT_PAGES, text: Object.keys(text) };
+    return agentCopy();
   }
+  function agentCopy() { return Object.assign({}, AG.site, { files: AG.site.text.map(function (p) { return { path: p, content: AG.text0[p] }; }) }); }
+  // Claude's unsaved changes, kept in this browser like your own: they are still there after a reload.
+  function agentKeep() {
+    var k = AG.files && { dir: AG.dir, files: AG.files, text0: AG.text0, shas: AG.shas, mine: AG.mine, site: AG.site, page: AG.page };
+    return idb('readwrite', function (st) { k ? st.put(k, 'site') : st.clear(); }, 'ed-agent').catch(function () { /* no IndexedDB */ });
+  }
+  async function agentRestore() {
+    var me = await ME, k = me.agent && await idb('readonly', function (st) { return st.get('site'); }, 'ed-agent').catch(function () {});
+    if (!k || !k.files || AG.files || AG.state || busy) return;
+    ['dir', 'files', 'text0', 'shas', 'mine', 'site'].forEach(function (n) { AG[n] = k[n]; });
+    agentState('ready');
+    agentShow(k.page === PAGE ? PAGE : '');
+    openAgent();
+  }
+  function agentDrop() { AG.files = null; AG.kept = false; agentKeep(); agentHide(); }
   // One commit: Claude's files, and your unsaved edits to the files it left alone.
   async function agentSave(title) {
     if (busy || !AG.files) throw new Error('There is nothing to save.');
@@ -2701,8 +2726,8 @@
     } catch (e) { busy = false; refreshBar('Not saved: ' + e.message); throw e; }
     clearDraft(true);
     var own = files.filter(function (f) { return f.path.indexOf(AG.dir) === 0; }).map(function (f) { return { path: f.path.slice(AG.dir.length), content: f.content }; });
-    AG.files = null; AG.state = '';
-    agentHide();
+    AG.state = '';
+    agentDrop();
     saved(own, done.commit, 'Claude: ' + String(title || 'edit the site').slice(0, 80));
     return {};
   }
@@ -2725,15 +2750,16 @@
     AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
     var files = {};
     Object.keys(now).forEach(function (p) { if (p.indexOf(AG.dir) === 0) files[p.slice(AG.dir.length)] = now[p]; });
-    var old = AG.view, fresh = versionFrame(page, html, files, y, 'Claude’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
+    var fresh = versionFrame(page, html, files, y, 'Claude’s version of ' + pageLabel(page), { before: AG.text0[AG.dir + page] });
     fresh.className = 'ed-agent-view';
     AG.view = fresh;
-    if (old) {                                          // the last one stays in sight until this one is drawn
-      fresh.classList.add('ed-agent-next');
-      var showNew = function () { old.remove(); fresh.classList.remove('ed-agent-next'); };
-      fresh.addEventListener('load', function () { setTimeout(showNew, 60); });
-      setTimeout(showNew, 2500);
-    }
+    fresh.classList.add('ed-agent-next');               // what was there stays in sight until this one is drawn
+    var showNew = function () {
+      if (AG.view !== fresh) return;                    // a newer one is on its way
+      $$('.ed-agent-view', UI).forEach(function (n) { if (n !== fresh) n.remove(); });
+      fresh.classList.remove('ed-agent-next');
+    };
+    fresh.drawn.then(function () { fresh.addEventListener('load', function () { setTimeout(showNew, 60); }); setTimeout(showNew, 2500); });
     if (shell) { shell.over = fresh; shell.board.append(fresh); shell.layout(); } else document.body.append(fresh);
     refreshBar();
   }
@@ -2741,7 +2767,6 @@
   // no access to this site's sign-in or storage. mark: label what differs from mark.before.
   function versionFrame(page, html, files, y, title, mark) {
     var d = parseHtml(html), base = new URL(servedUrl(page), location.origin).href;
-    var data64 = function (type, s) { return 'data:' + type + ';charset=utf-8,' + encodeURIComponent(s); };
     var swap = function (sel, a, make) {
       $$(sel, d).forEach(function (n) {
         var u; try { u = new URL(n.getAttribute(a), base); } catch (e) { return; }
@@ -2750,10 +2775,8 @@
       });
     };
     if (mark) agentMarkNew(d, mark.before);
-    swap('link[rel~="stylesheet"][href]', 'href', function (css, u) {
-      return data64('text/css', css.replace(/url\(\s*(["']?)(?!data:|#)([^"')]+)\1\s*\)/g, function (all, q, v) { try { return 'url("' + new URL(v, u).href + '")'; } catch (e) { return all; } }));
-    });
     swap('script[src]', 'src', function (js) { return data64('text/javascript', js); });
+    swap('img[src]', 'src', function (svg) { return data64('image/svg+xml', svg); });      // drawn by Claude, not on the site yet
     $$('img[src]', d).forEach(function (n) { var v = n.getAttribute('src').replace(/^\//, ''); if (upload(v)) n.setAttribute('src', liveUrl(v)); });
     var shim = '(function(){var s={getItem:function(){return null},setItem:function(){},removeItem:function(){},clear:function(){},key:function(){return null},length:0};' +
       '["localStorage","sessionStorage"].forEach(function(k){Object.defineProperty(window,k,{value:s})});Object.defineProperty(document,"cookie",{get:function(){return ""},set:function(){}});' +
@@ -2766,7 +2789,56 @@
       'if(n&&n!==o){n.setAttribute("data-ed-pick","");var k=n.getAttribute("data-e");pick={k:k,i:[].indexOf.call(document.querySelectorAll("[data-e=\\""+k+"\\"]"),n)}}tell()},true)})()';
     d.head.prepend(h('script', { textContent: shim }), h('style', { textContent: '[data-ed-new]{outline:1px dashed #d99a00;outline-offset:3px}[data-ed-pick]{outline:2px solid #0b74de!important;outline-offset:2px!important}@keyframes ed-now{0%,60%{outline-color:#0b74de}to{outline-color:transparent}}[data-ed-now]{outline:3px solid transparent;outline-offset:3px;animation:ed-now 2.2s ease-out}' }));
     if (!$('base', d)) d.head.prepend(h('base', { href: base }));
-    return h('iframe', { title: title, 'data-ed-ui': '', sandbox: 'allow-scripts', srcdoc: serialize(d) });
+    var frame = h('iframe', { title: title, 'data-ed-ui': '', sandbox: 'allow-scripts' });
+    frame.drawn = Promise.all($$('link[rel~="stylesheet"][href]', d).map(async function (n) {
+      var u = new URL(n.getAttribute('href'), base), css = u.origin === location.origin ? files[decodeURIComponent(u.pathname).slice(1)] : null;
+      if (u.origin !== location.origin) return;
+      if (css == null) css = await asset(u, 'text');
+      if (css == null) return;
+      n.setAttribute('href', data64('text/css', await cssAssets(css, u, files)));
+      n.removeAttribute('integrity');
+    }).concat($$('style', d).map(async function (n) { n.textContent = await cssAssets(n.textContent, base, files); }),
+      $$('[style*="url("]', d).map(async function (n) { n.setAttribute('style', await cssAssets(n.getAttribute('style'), base, files)); })))
+      .catch(function (e) { console.error(e); }).then(function () { frame.srcdoc = serialize(d); });
+    return frame;
+  }
+  function data64(type, s) { return 'data:' + type + ';charset=utf-8,' + encodeURIComponent(s); }
+  // That frame counts as another site, and browsers let no other site use this one's masks (how icons and
+  // logos are often drawn) or fonts. So they are fetched here and put into the styles themselves.
+  var ASSETS = {}, ASSET_TYPES = { svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', gif: 'image/gif', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf' };
+  function asset(u, as) {                               // its text or data: address; null when it cannot be had
+    var id = as + ' ' + u.href.split('#')[0];
+    return ASSETS[id] = ASSETS[id] || Promise.race([new Promise(function (ok) { setTimeout(ok, 5000, null); }), fetch(u.href, { cache: 'no-cache' }).then(async function (r) {
+      if (!r.ok) return null;
+      if (as === 'text') return r.text();
+      var b = await r.blob();
+      return b.size > 400000 ? null : new Promise(function (ok, no) { var f = new FileReader(); f.onload = function () { ok(f.result); }; f.onerror = no; f.readAsDataURL(b); });
+    })]).catch(function () { return null; }).then(function (v) { if (v == null) delete ASSETS[id]; return v; });
+  }
+  async function cssAssets(css, from, files) {
+    var re = /url\(\s*(["']?)(?!data:|#)([^"')]+)\1\s*\)/g, to = {};
+    await Promise.all((css.match(re) || []).map(async function (m) {
+      var v = m.replace(re, '$2').trim(), u; try { u = new URL(v, from); } catch (e) { return; }
+      to[v] = u.href;
+      if (u.origin !== location.origin) return;
+      var path = decodeURIComponent(u.pathname).slice(1), type = ASSET_TYPES[path.split('.').pop().toLowerCase()];
+      to[v] = upload(path) ? liveUrl(path) : files[path] != null && type === 'image/svg+xml' ? data64(type, files[path]) + u.hash
+        : type && await asset(u, 'data').then(function (x) { return x && x + u.hash; }) || u.href;
+    }));
+    return css.replace(re, function (all, q, v) { return to[v.trim()] ? 'url("' + to[v.trim()].replace(/"/g, '%22') + '")' : all; })
+      .replace(/(@import\s+)(["'])([^"']+)\2/g, function (all, a, q, v) { try { return a + '"' + new URL(v, from).href + '"'; } catch (e) { return all; } });
+  }
+  // Draw what you see again, with every unsaved change still in it.
+  function refresh() {
+    if (busy) return;
+    ASSETS = {};
+    if (AG.files && AG.view) { agentShow(AG.page); return refreshBar('Drawn again. Claude’s changes are not saved yet.'); }
+    if (AG.state === 'working' && !shell) return refreshBar();
+    if (looking) endLook();
+    syncUnits();
+    try { sessionStorage.setItem('ed-again', '1'); } catch (e) { /* storage off */ }
+    keepPlace();
+    location.reload();
   }
   // The smallest elements that differ from what you had: they get a "Not saved yet" label.
   function agentMarkNew(d, before) {

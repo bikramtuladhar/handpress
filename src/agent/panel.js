@@ -81,7 +81,7 @@ const failed = (e, again) => { badge('stopped'); show([h('p', { className: 'err'
 const END = { open: 'Not saved yet', saved: 'Saved', discarded: 'Discarded', stopped: 'Stopped', failed: 'Did not finish', lost: 'Not saved: the page was closed first' };
 let chats = [], chat = null;
 try { chats = JSON.parse(localStorage.getItem('chats')) || []; } catch { /* none, or storage is off */ }
-for (const c of chats) for (const t of c.turns) t.end = t.end === 'saving' ? 'saved' : t.end === 'open' || t.end === 'working' ? 'lost' : t.end;
+for (const c of chats) for (const t of c.turns) t.end = t.end === 'saving' ? 'saved' : t.end === 'working' ? 'lost' : t.end;
 try { chat = chats.find(c => c.id === localStorage.getItem('chat')) || null; } catch { /* storage is off */ }
 function keepChats() {
   chats.sort((a, b) => b.at - a.at).splice(60);
@@ -139,7 +139,7 @@ async function boot() {
     vm.exited.then(() => { vm = null; if (job) job.lost = true; tell('clear'); failed(new Error('Linux stopped. Nothing on the site changed.'), () => location.reload()); });
     await run('sh', ['-c', 'mkdir -p /data/owner/.claude && chown -R user:user /data/owner && chmod 700 /data/owner'], { user: 'root' });
     if ((await run('test', ['-x', `${BIN}/claude`])).exitCode) await install();
-    conf.test || (await signedIn()) ? compose() : signIn();
+    conf.test || (await signedIn()) ? await pickUp() : signIn();
   } catch (e) {
     console.error(e);
     failed(/in use|DiskInUse/i.test(e.name + e.message) ? new Error('Claude is already open in another tab of this browser. Close it there, then try again.')
@@ -195,7 +195,7 @@ function signIn(note) {
         await stdin.write(bytes.encode(code.value.trim() + '\n')); code.value = '';
         const said = await until(() => /\S[^\n]*(?=\n)/.exec(seen)?.[0], 30000);     // it says what is wrong and waits for another
         await Promise.race([p.ended, new Promise(ok => setTimeout(ok, 3000))]);
-        if (await signedIn().catch(() => false)) { await keep(); return compose('Signed in. This browser remembers it.'); }
+        if (await signedIn().catch(() => false)) { await keep(); return pickUp('Signed in. This browser remembers it.'); }
         if (await Promise.race([p.ended, 0])) return signIn(said || 'That code did not work. Start again for a new one.');
         err.textContent = said || 'No answer yet. Try the code again, or cancel and start over.';
         send.disabled = false; send.textContent = 'Finish signing in'; code.focus();
@@ -211,7 +211,7 @@ async function signOut() { await run('claude', ['auth', 'logout']); await keep()
 /* ---------------------------------------------------------------- asking */
 let here = null;
 function context() {                                      // what goes along with the request; follows the page
-  if (!here?.isConnected && view) return;
+  if (!here || (!here.isConnected && view)) return;
   const sel = ctx.selection, old = here.querySelector('input'), keep = old && here.dataset.key === sel?.key ? old.checked : true;
   here.dataset.key = sel?.key || '';
   here.replaceChildren(...[
@@ -284,8 +284,8 @@ function walk(dir = '/', out = []) {
   return out;
 }
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-async function fill() {                                    // a fresh copy of the site, with the unsaved edits
-  const site = await ask('site');
+async function fill(site) {                                // a fresh copy of the site, with the unsaved edits
+  site ||= await ask('site');
   for (const p of walk()) work.rm('/' + p);
   base = new Map();
   for (const f of site.files) { const b = bytes.encode(f.content); put(f.path, b); base.set(f.path, b); }
@@ -294,6 +294,19 @@ async function fill() {                                    // a fresh copy of th
   wanted = site.rules || '';
   conf.dir = site.dir; conf.globals = site.globals; conf.textPages = site.textPages;
   await new Promise(ok => setTimeout(ok, 1100));           // Linux may remember the old copy for a second
+}
+// Claude's changes from before a reload, if the editor still has them: carry on where it stopped.
+async function pickUp(note) {
+  const kept = ctx.kept ? await ask('kept') : {};
+  if (!kept.site) {
+    for (const c of chats) for (const t of c.turns) if (t.end === 'open') t.end = 'lost';
+    keepChats();
+    return compose(note);
+  }
+  await fill(kept.site);
+  for (const f of kept.files) put(f.path, bytes.encode(f.content));
+  asked = chat?.turns.find(t => t.end === 'open')?.ask.split('\n')[0] || '';
+  done(chat?.turns.findLast(t => t.said)?.said || '');
 }
 // What the site's own commands would do: keys for new elements, and every copy of a shared block the same.
 const isPageFile = p => p.startsWith(conf.dir) && p.endsWith('.html') && !conf.textPages.some(t => t.endsWith('*') ? pretty(p).startsWith(t.slice(0, -1)) : t === pretty(p));
@@ -437,8 +450,8 @@ function done(answer, note) {
   try { tidy(); } catch (e) { console.error(e); note = 'The shared parts could not be matched up: ' + e.message; }
   const { files, refused } = changed();
   result = { answer, files };
-  const newest = chat.turns.at(-1);
-  if (files.length && !newest.end) { newest.end = 'open'; keepChats(); }
+  const newest = chat?.turns.at(-1);
+  if (files.length && newest && !newest.end) { newest.end = 'open'; keepChats(); }
   if (refused.length) note = `Claude also tried to change ${refused.slice(0, 3).join(', ')}. That is not allowed, so it was left as it was.`;
   if (!files.length) { settle('open', 'discarded'); compose(note, 'err'); tell('clear'); return; }
   badge('ready');

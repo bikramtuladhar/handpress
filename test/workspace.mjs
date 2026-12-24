@@ -12,6 +12,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addCookies([{ name: 'sess', value: await signSession('admin@example.com', 'testsecret'), url: BASE }, { name: 'ed', value: '1', url: BASE }]);
 await ctx.addInitScript(() => {
+  if (origin === 'null') return;                         // the locked frame of a version not live yet
   let hooks;                                          // the example's own hooks, plus the two this test needs
   Object.defineProperty(window, 'EDITOR_HOOKS', { get: () => hooks, set: v => { hooks = { ...v, forms: {}, newPage: d => d.body.setAttribute('data-new', '') }; } });
   localStorage['ed-ai'] ||= JSON.stringify({ provider: 'openrouter', models: { openrouter: 't/free' } });

@@ -29,6 +29,9 @@ const SCRIPTS = {
     ['Write', { file_path: w + 'editor.js', content: 'alert(1)' }], 'The heading now says “Bread, by hand”.'],
   'Add a page': [['Write', { file_path: w + 'tour.html', content: '<!DOCTYPE html><html><head><title>Tour</title><script>try{parent.document.title="broken out"}catch(e){}document.cookie="x=1";localStorage.setItem("a",1);document.documentElement.id="ran"</script></head><body><main><h1>Our tour</h1></main></body></html>' }], 'Added the tour page.'],
   'Shared nav': [['Read', { file_path: w + 'about.html' }], ['Edit', { file_path: w + 'about.html', old_string: '<nav data-component="site-nav">', new_string: '<nav data-component="site-nav" class="wide">' }], 'The menu is wider.'],
+  'Add the logo': [['Write', { file_path: w + 'yt.svg', content: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#f00"/></svg>' }],
+    ['Read', { file_path: w + 'style.css' }], ['Edit', { file_path: w + 'style.css', old_string: ':root {', new_string: '.logo{display:inline-block;width:40px;height:40px;background:#f00;-webkit-mask:var(--ic) center/contain no-repeat;mask:var(--ic) center/contain no-repeat}.here{--ic:url(loaf.svg)}.new{--ic:url("yt.svg")}\n:root {' }],
+    ['Read', tell.heading], ['Edit', { ...tell.heading, old_string: '</main>', new_string: '<p><a class="logo here" href="https://www.youtube.com/"></a><a class="logo new" href="https://www.youtube.com/"></a><a class="logo" style="--ic:url(loaf.svg)" href="https://www.youtube.com/"></a><img class="pic" src="yt.svg" alt="" width="40" height="40"></p></main>' }], 'The logo is in.'],
   'Slow one': [['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Any morning.', new_string: 'Any evening.' }], ['Wait'], 'Never'],
   'This text': [['Read', { ...tell.heading, limit: 30 }], 'I looked at it.']
 };
@@ -234,4 +237,25 @@ await page.waitForTimeout(200); assert.equal(await vm.locator('.list li').count(
 await vm.locator('.list .open').first().click();
 assert.equal(await vm.locator('.turn').count(), 6);
 console.log('chats kept, resumed, listed, deleted ok');
+// logos drawn as masks are painted in the unsaved version, which survives Refresh and a reload
+const red = async loc => { await loc.scrollIntoViewIfNeeded(); const png = (await loc.screenshot()).toString('base64');
+  return page.evaluate(async b => { const i = new Image(); i.src = 'data:image/png;base64,' + b; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let p = 0; p < d.length; p += 4) if (d[p] > 200 && d[p + 1] < 60 && d[p + 2] < 60) n++; return n / (d.length / 4); }, png); };
+const logos = async when => { await view.locator('.pic').waitFor(); await page.waitForTimeout(400); for (const c of ['.here', '.new', '[style*="--ic"]', '.pic']) { const n = await red(view.locator(c)); assert.ok(n > .15, `${when}: ${c} is painted (${n})`); } };
+const mine = (await vm.getByRole('button', { name: 'New chat' }).click(), saves());
+await send('Add the logo'); await vm.getByRole('button', { name: 'Save', exact: true }).waitFor({ timeout: 20000 });
+await logos('first'); await shot(page, 'agent-logo');
+await page.locator('.ed-bar').getByRole('button', { name: 'Refresh' }).click();
+await status(page, /Drawn again/); await logos('refresh');
+await page.reload(); await logos('reload'); await status(page, /Claude’s version/);
+await vm.getByRole('button', { name: 'Save', exact: true }).waitFor({ timeout: 30000 });
+assert.match(await vm.locator('.turn .note').last().innerText(), /Not saved yet/); await logos('panel back'); await shot(page, 'agent-kept');
+await send('This text'); await vm.getByText('I looked at it.').waitFor({ timeout: 20000 });      // and Claude can go on from it
+assert.match(sent, /Add the logo/); assert.doesNotMatch(asked, /new copy of the site/); await logos('follow-up');
+r.close(); r.closeAllConnections?.();                     // the helper is off: still there, still can be saved
+await page.reload(); await logos('no helper');
+await page.locator('.ed-agent-help').getByRole('button', { name: 'Save', exact: true }).click({ timeout: 15000 });
+await page.waitForTimeout(1500); assert.equal(saves(), mine + 1); assert.match(local('yt.svg'), /<rect/); assert.match(local('index.html'), /class="logo new"/);
+await page.reload(); await status(page, /Click any text/); assert.equal(await page.locator('.ed-agent-view').count(), 0, 'gone once saved');
+console.log('logos, refresh, kept over reloads ok');
 await ctx.close(); r.close(); api.close();
