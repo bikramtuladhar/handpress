@@ -396,6 +396,7 @@
       var z = S.z = bare ? 1 : S.zoom || Math.min(1, aw / w), tall = ah / z;
       if (small) tall = ah; else if (S.device === 'phone') tall = Math.min(tall, 844); else if (S.device === 'tablet' && !S.auto) tall = Math.min(tall, 1180);
       frame.style.cssText = 'width:' + w + 'px;height:' + tall + 'px;transform:scale(' + z + ')';
+      if (S.over) S.over.style.cssText = frame.style.cssText;
       S.board.style.cssText = 'width:' + w * z + 'px;height:' + tall * z + 'px';
       S.stage.style.padding = pad + 'px';
       try { frame.contentDocument.documentElement.style.setProperty('--ed-z', 1 / z); } catch (e) { /* not there yet */ }
@@ -855,13 +856,14 @@
     if (!status) return;
     var n = pending(), pages = editedPages().filter(function (p) { return p !== PAGE; });
     if (msg != null) status.textContent = msg;
+    else if (agentNote()) status.textContent = agentNote();
     else if (n) status.textContent = n + ' unsaved edit' + (n > 1 ? 's' : '') + (pages.length ? ' (also on ' + pages.join(', ').replace(/\.html/g, '') + ')' : '') +
       (editing ? '' : ' · Preview');
     else status.textContent = editing ? (TEXT_ONLY ? 'Translated page: click any text to edit it. Layout follows the original page' : 'Click any text to edit it, or select a block to move and style it') : 'Preview: the site works as normal';
-    saveBtn.disabled = busy || !n;
+    saveBtn.disabled = busy || !n || !!AG.state;
     saveBtn.textContent = n ? 'Save (' + n + ')' : 'Save';
-    undoBtn.disabled = busy || !(opsFor(PAGE).length || draft.hist.length);
-    redoBtn.disabled = busy || !draft.redo.length;
+    undoBtn.disabled = busy || !!AG.state || !(opsFor(PAGE).length || draft.hist.length);
+    redoBtn.disabled = busy || !!AG.state || !draft.redo.length;
     editBtn.textContent = editing ? 'Preview' : 'Edit';
   }
   function lock(msg) {
@@ -886,7 +888,7 @@
   function setEditing(on) {
     syncUnits();
     if (!on) dropTrial();
-    editing = on && !!src;
+    editing = on && !!src && !AG.state;
     document.documentElement.classList.toggle('ed-on', editing);
     // Collapsed sections open while editing (their titles are editable text, so a click can't toggle them).
     $$('details').forEach(function (d) {
@@ -1492,7 +1494,8 @@
     return d;
   }
   function drawer(title, body) {
-    $$('.ed-drawer', UI).forEach(function (n) { n.remove(); });
+    $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
+    if (AG.el) AG.el.hidden = true;                      // still there: Claude may be working in it
     if (!shell) panel = null;
     var d = h('aside', { className: 'ed-drawer', 'data-ed-ui': '' }, [
       h('div', { className: 'ed-drawer__head' }, [h('h2', { textContent: title }),
@@ -1517,7 +1520,7 @@
       ['Move and arrange', ['Drag ⠿ to move a block. The blue line shows where it will land.', 'Drag its edges to resize it. Esc selects the block around it.', '“Layers” lists everything, also what is hidden or inside a pop-up. Drag to reorder, double-click to rename, use the eye to hide.', 'To place something anywhere, open Position and choose “Moves freely”.'],
         [['Open Layers', left('layers')]]],
       ['Change how it looks', ['Select a block: its size, spacing, colours and layout are in the panel.', 'In the phone view, style changes apply to phones only.']],
-      ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent. It works on a draft, and nothing is live until you publish it.' : ''],
+      ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent: Claude Code, on your own subscription. It works on a copy and shows you the result. Nothing is live until you press Save.' : ''],
         [['Ask AI', function () { askFor(pinned); }], ['AI settings', function () { openAiSettings(); }], agentBtn && !agentBtn.hidden && ['Open Agent', function () { openAgent(); }]]],
       ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
         [NEW_PAGES && ['New page', newPage], ['Page settings', openPagePanel], Object.keys(DATA_FILES).length && ['Site data', function () { openDataPanel(); }]]],
@@ -1799,60 +1802,65 @@
     });
   }
 
+  // The files the unsaved edits make: { files: [{ path, sha, content | base64 }], names }.
+  async function collect() {
+    var files = [], names = [];
+    var shared = touchedComps(), docs = [];
+    var pages = draft.global.length || shared.length ? PAGES.slice() : editedPages();
+    for (var i = 0; i < pages.length; i++) {
+      var p = pages[i], d, sha, before;
+      if (p === PAGE) { d = src; sha = srcSha; before = null; }
+      else {
+        if (busy) refreshBar('Saving… ' + p);
+        var f = await api('file?path=' + p).catch(function (e) { if (e.status === 404 && CFG_PAGES.indexOf(p) < 0) return null; throw e; });
+        if (!f) continue;                             // a page made here that is gone from the repo
+        d = parseHtml(f.content); sha = f.sha; before = f.content;
+        var lost = opsFor(p).filter(function (op) { return !apply(op, d, null) && !isGlobal(op); }).length; // shared-block keys a page lacks are fine
+        if (lost) throw new Error(p + ' changed since you edited it (' + lost + ' edit' + (lost > 1 ? 's' : '') + ' no longer fit). Open it, check, and save again.');
+      }
+      docs.push({ p: p, d: d, sha: sha, before: before });
+    }
+    // Every copy of an edited component, on every page, becomes the same as the copy on the page it
+    // was last edited on: copies that had drifted apart (a hand edit, an older page) are mended too.
+    shared.forEach(function (name) {
+      var origin = draft.comps.filter(function (op) { return compOf(op.k) === name; }).pop().page;
+      var ref = docs.filter(function (x) { return x.p === origin && compsIn(x.d, name).length; })[0] ||
+        docs.filter(function (x) { return compsIn(x.d, name).length; })[0];
+      if (!ref) return;
+      var canon = rootless(compsIn(ref.d, name)[0]);
+      docs.forEach(function (x) {
+        compsIn(x.d, name).forEach(function (n) {
+          if (rootless(n) === canon) return;
+          var fresh = fragments(x.d, canon)[0];
+          if (n.hasAttribute('data-e')) fresh.setAttribute('data-e', n.getAttribute('data-e'));  // its key in this page stays
+          n.replaceWith(fresh);
+        });
+      });
+    });
+    docs.forEach(function (x) {
+      (GLOBAL_BLOCKS.length || shared.length) && fixNav(x.d, x.p);
+      var out = serialize(x.d);
+      if (out !== x.before) { files.push({ path: x.p, sha: x.sha, content: out }); names.push(x.p); }
+    });
+    Object.keys(draft.data).forEach(function (p) {
+      var k = draft.data[p];
+      if (!k.n) return;
+      files.push({ path: p, sha: k.sha, content: k.prefix + JSON.stringify(k.obj, null, 2) + ';\n' });
+      names.push(DATA_FILES[p] || p);
+    });
+    var html = files.map(function (f) { return f.content; }).join('\n');
+    Object.keys(ups).forEach(function (p) {
+      if (html.indexOf(p) >= 0) files.push({ path: p, base64: ups[p].b64 });  // only images still used somewhere
+    });
+    return { files: files, names: names };
+  }
   async function save() {
     syncUnits();
-    if (busy || !pending()) return;
+    if (busy || agentBusy() || !pending()) return;
     busy = true;
     refreshBar('Saving…');
     try {
-      var files = [], names = [];
-      var shared = touchedComps(), docs = [];
-      var pages = draft.global.length || shared.length ? PAGES.slice() : editedPages();
-      for (var i = 0; i < pages.length; i++) {
-        var p = pages[i], d, sha, before;
-        if (p === PAGE) { d = src; sha = srcSha; before = null; }
-        else {
-          refreshBar('Saving… ' + p);
-          var f = await api('file?path=' + p).catch(function (e) { if (e.status === 404 && CFG_PAGES.indexOf(p) < 0) return null; throw e; });
-          if (!f) continue;                             // a page made here that is gone from the repo
-          d = parseHtml(f.content); sha = f.sha; before = f.content;
-          var lost = opsFor(p).filter(function (op) { return !apply(op, d, null) && !isGlobal(op); }).length; // shared-block keys a page lacks are fine
-          if (lost) throw new Error(p + ' changed since you edited it (' + lost + ' edit' + (lost > 1 ? 's' : '') + ' no longer fit). Open it, check, and save again.');
-        }
-        docs.push({ p: p, d: d, sha: sha, before: before });
-      }
-      // Every copy of an edited component, on every page, becomes the same as the copy on the page it
-      // was last edited on: copies that had drifted apart (a hand edit, an older page) are mended too.
-      shared.forEach(function (name) {
-        var origin = draft.comps.filter(function (op) { return compOf(op.k) === name; }).pop().page;
-        var ref = docs.filter(function (x) { return x.p === origin && compsIn(x.d, name).length; })[0] ||
-          docs.filter(function (x) { return compsIn(x.d, name).length; })[0];
-        if (!ref) return;
-        var canon = rootless(compsIn(ref.d, name)[0]);
-        docs.forEach(function (x) {
-          compsIn(x.d, name).forEach(function (n) {
-            if (rootless(n) === canon) return;
-            var fresh = fragments(x.d, canon)[0];
-            if (n.hasAttribute('data-e')) fresh.setAttribute('data-e', n.getAttribute('data-e'));  // its key in this page stays
-            n.replaceWith(fresh);
-          });
-        });
-      });
-      docs.forEach(function (x) {
-        (GLOBAL_BLOCKS.length || shared.length) && fixNav(x.d, x.p);
-        var out = serialize(x.d);
-        if (out !== x.before) { files.push({ path: x.p, sha: x.sha, content: out }); names.push(x.p); }
-      });
-      Object.keys(draft.data).forEach(function (p) {
-        var k = draft.data[p];
-        if (!k.n) return;
-        files.push({ path: p, sha: k.sha, content: k.prefix + JSON.stringify(k.obj, null, 2) + ';\n' });
-        names.push(DATA_FILES[p] || p);
-      });
-      var html = files.map(function (f) { return f.content; }).join('\n');
-      Object.keys(ups).forEach(function (p) {
-        if (html.indexOf(p) >= 0) files.push({ path: p, base64: ups[p].b64 });  // only images still used somewhere
-      });
+      var out = await collect(), files = out.files, names = out.names;
       if (!files.length) { clearDraft(); busy = false; return refreshBar(); }
       await api('save', { files: files, message: 'Edit ' + names.join(', ') });
       clearDraft();
@@ -1890,6 +1898,7 @@
 
   function undo() {
     syncUnits();
+    if (agentBusy()) return;
     var all = opsFor(PAGE), last = all[all.length - 1], h = draft.hist[draft.hist.length - 1];
     if (h && (!last || h.seq > last.seq)) {             // the latest edit was to Site data: put the file back
       draft.hist.pop();
@@ -1909,6 +1918,7 @@
   }
   function redo() {
     syncUnits();
+    if (agentBusy()) return;
     var r = draft.redo.pop();
     if (!r) return;
     if (r.data) {
@@ -1927,6 +1937,7 @@
   }
   function discard() {
     syncUnits();
+    if (agentBusy()) return;
     if (!pending()) return refreshBar('Nothing to discard.');
     if (!confirm('Throw away all ' + pending() + ' unsaved edits, on every page?')) return;
     clearDraft();
@@ -1954,6 +1965,7 @@
     TEXT_PAGES = cfg.textPages || [];
     TEXT_ONLY = isTextPage(PAGE);
     AI_SERVER = cfg.ai || null;
+    AGENT_CMD = cfg.agentCommand || '';
     GLOBAL_BLOCKS = cfg.globalBlocks || [];
     UPLOAD_DIR = cfg.uploadDir || 'uploads';
     if (cfg.forceVisible) {                         // elements the site reveals on scroll must stay visible while editing
@@ -1989,7 +2001,7 @@
     addEventListener('submit', function (e) { if (editing) e.preventDefault(); }, true);
     addEventListener('pagehide', syncUnits);
 
-    api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; $$('.ed-ask-agent', UI).forEach(function (n) { n.hidden = false; }); if (agentJob().run) agentPoll(); } }, function () {});
+    api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; $$('.ed-ask-agent', UI).forEach(function (n) { n.hidden = false; }); agentListen(); } }, function () {});
     refreshBar('Loading…');
     var f;
     try {
@@ -2023,107 +2035,189 @@
   }
 
   /* --------------------------------------------------------------- agent */
-  // The owner's coding agent (src/agent.js): it edits the repository in a GitHub job, on a draft
-  // branch. Nothing here touches the page: the result is a preview link, then Publish or Discard.
-  var AGENT_KEY = 'ed-agent', agentBtn = null, agentTimer = 0, agentView = null;
-  function agentJob() { try { return JSON.parse(localStorage.getItem(AGENT_KEY)) || {}; } catch (e) { return {}; } }
-  function agentKeep(j) { if (j) localStorage.setItem(AGENT_KEY, JSON.stringify(j)); else localStorage.removeItem(AGENT_KEY); }
-  function agentBadge(t) { agentBtn.textContent = 'Agent' + (t ? ' · ' + t : ''); }
-
-  async function agentPoll() {                          // keeps going with the panel closed, and after a reload
-    clearTimeout(agentTimer);
-    var j = agentJob(), r;
-    if (!j.id) return;
-    try { r = await api('agent?id=' + j.id + (j.run ? '&run=' + j.run : '')); } catch (e) {
-      if (e.status === 404) { agentKeep(null); agentBadge(''); r = { state: 'gone', error: e.message }; }
-      else r = { state: 'retry', error: e.message };
-    }
-    if (agentJob().run !== j.run) return;                // replaced meanwhile
-    var going = /queued|working|retry/.test(r.state);
-    if (r.state === 'queued' && Date.now() - j.at > 3 * 60e3) r.slow = true;
-    agentBadge(going ? 'working' : r.state === 'ready' ? 'ready' : r.state === 'failed' ? 'stopped' : '');
-    if (agentView && agentView.isConnected) agentShow(r);
-    if (going) agentTimer = setTimeout(agentPoll, 5000);
+  // The owner's Claude Code. It runs in this browser, in Linux, in a page served by "handpress agent"
+  // on the owner's own computer (src/agent/) and shown here in a frame. That page gets the site's files
+  // with the unsaved edits, and hands back what Claude changed: shown over the canvas, then saved as
+  // one commit. While Claude has a copy, editing waits, so neither can overwrite the other.
+  var AGENT_URL = 'http://127.0.0.1:4117', AGENT_CMD = '', agentBtn = null;
+  var AG = {};
+  try { var agHost = shell || window; AG = agHost.edAgent = agHost.edAgent || { state: '' }; } catch (e) { /* no workspace */ }
+  function agentTell(type, more) {
+    if (AG.up) AG.frame.contentWindow.postMessage(Object.assign({ handpress: 1, type: type }, more), AGENT_URL);
   }
-  var agentText = '';
-  async function openAgent(text) {
-    agentText = typeof text === 'string' ? text : '';
-    var body = h('div', { className: 'ed-agent' });
-    agentView = body;
-    drawer('Agent · Claude Code', [body]);
-    body.append(h('p', { className: 'ed-note', textContent: 'Loading…' }));
-    if (!agentJob().id) {                                // a draft started on another device
-      try { var d = (await api('agent')).drafts[0]; if (d) agentKeep({ id: d.id }); } catch (e) { return agentShow({ state: 'none', error: e.message }); }
-    }
-    if (agentJob().id) agentPoll(); else agentShow({ state: 'none' });
+  function agentContext(type, text) {
+    agentTell(type || 'context', { page: PAGE, unsaved: pending(), text: text || '',
+      selection: pinned && pinned.isConnected ? { key: keyOf(pinned), name: layerName(pinned), what: describe(pinned) } : null });
   }
-  function agentShow(r) {
-    var j = agentJob(), body = agentView, typed = ($('textarea', body) || { value: agentText }).value;
-    var key = JSON.stringify(r);
-    if (body.edKey === key) return;                      // nothing new: keep the cursor where it is
-    body.edKey = key;
-    var err = h('p', { className: 'ed-note ed-agent-err', role: 'alert', textContent: r.error || '' });
-    function act(b, busyText, fn) {
-      return async function () {
-        var was = b().textContent; b().disabled = true; b().textContent = busyText; err.textContent = '';
-        try { await fn(); } catch (e) { err.textContent = e.message; b().disabled = false; b().textContent = was; }
+  function agentNote() {
+    return AG.state === 'working' ? 'Claude is working on a copy. Editing waits until it is done.'
+      : AG.state === 'ready' ? 'This is Claude’s version. Save or discard it in the Agent panel.' : '';
+  }
+  function agentBusy() {                                // true: the caller must wait
+    if (!agentNote()) return false;
+    refreshBar(); openAgent();
+    return true;
+  }
+  function agentState(s) {
+    var was = AG.state;
+    AG.state = s === 'working' || s === 'ready' ? s : '';
+    agentBtn.textContent = 'Agent' + (s ? ' · ' + s : '');
+    if (busy || !src) return;                           // saving, or still loading
+    if (AG.state && editing) setEditing(false);
+    else if (was && !AG.state) { agentHide(); setEditing(true); }
+    else refreshBar();
+  }
+  // Every page has its own copy of the editor; the frame outlives them, so each copy takes over the listening.
+  function agentListen() {
+    var win = shell ? parent : window;
+    if (AG.on) { win.removeEventListener('message', AG.on); win.removeEventListener('beforeunload', AG.leave); }
+    AG.on = function (e) {
+      var m = e.data;
+      if (AG.view && e.source === AG.view.contentWindow) return void (m && typeof m.edHref === 'string' && agentShow(pageOfHref(m.edHref)));
+      if (!AG.frame || e.source !== AG.frame.contentWindow || e.origin !== AGENT_URL || !m || m.handpress !== 1) return;
+      var reply = function (job) {
+        job.then(function (r) { agentTell('reply', Object.assign({ re: m.type }, r)); }, function (x) { agentTell('reply', { re: m.type, error: x.message }); });
       };
-    }
-    function ask(label, hint) {
-      var box = h('textarea', { rows: 5, placeholder: hint, 'aria-label': label, value: typed || (r.state === 'failed' || r.state === 'cancelled' ? j.prompt || '' : '') });
-      var at = pinned && pinned.isConnected ? pinned : null;
-      var here = at && h('input', { type: 'checkbox', checked: true });
-      var send = tool('Send to Claude', 'Start Claude Code on this', act(function () { return send; }, 'Sending…', async function () {
-        var text = box.value.trim();
-        if (!text) { box.focus(); throw new Error('Say what to change.'); }
-        var where = '\n\n(Asked from the page ' + PAGE + (here && here.checked ? ', about the element with data-e="' + keyOf(at) + '": ' + describe(at) : '') + '.)';
-        var n = await api('agent', { prompt: text + where, id: j.id });
-        agentKeep({ id: n.id, run: n.run, prompt: text, at: Date.now() });
-        body.edKey = ''; box.value = '';
-        agentShow({ state: 'queued' }); agentBadge('working');
-        agentTimer = setTimeout(agentPoll, 4000);
-      }));
-      if (r.state !== 'ready') send.classList.add('ed-btn--gold');
-      return [h('label', { className: 'ed-field' }, [h('span', { textContent: label }), box]),
-        here && h('label', { className: 'ed-agent-here' }, [here, h('span', { textContent: 'About the selected block: ' + layerName(at) })]),
-        pending() ? h('p', { className: 'ed-note', textContent: 'You have ' + pending() + ' unsaved edit(s). Claude works from the saved site, so Save them first if they matter here.' }) : null,
-        h('p', { className: 'ed-acts' }, [send])];
-    }
-    var drop = tool(/queued|working|retry/.test(r.state) ? 'Stop' : 'Discard', 'Delete this draft. The live site is not affected.', act(function () { return drop; }, 'Discarding…', async function () {
-      await api('agent/discard', { id: j.id, run: j.run });
-      clearTimeout(agentTimer); agentKeep(null); agentBadge(''); agentShow({ state: 'none' });
-    }));
-    var parts;
-    if (/queued|working|retry/.test(r.state)) {
-      var step = r.state === 'queued' ? 'Waiting for GitHub to start' : r.state === 'retry' ? 'Checking again' : r.step || 'Starting';
-      parts = [h('p', { className: 'ed-agent-ask', textContent: j.prompt || '' }),
-        h('p', { className: 'ed-agent-step', role: 'status', textContent: step + '…' }),
-        h('p', { className: 'ed-note', textContent: r.slow ? 'This is taking longer than usual to start. Check the Actions tab of the repository.' : 'Usually a few minutes. You can close this panel or leave the page.' }),
-        h('p', { className: 'ed-acts' }, [r.log && agentLink('Watch on GitHub', r.log), drop])];
-    } else if (r.state === 'ready') {
-      var main = r.files.filter(function (f) { return !/(^|\/)search\.json$|\.built\.json$/.test(f.path); });
-      var pub = tool('Publish', 'Put this on the live site', act(function () { return pub; }, 'Publishing…', async function () {
-        await api('agent/publish', { id: j.id, sha: r.sha });
-        agentKeep(null); agentBadge(''); agentShow({ state: 'published' });
-      }));
-      pub.classList.add('ed-btn--gold');
-      parts = [h('p', { className: 'ed-agent-ask', textContent: r.title || j.prompt || '' }), h('p', { className: 'ed-agent-said', textContent: r.summary })].concat(main.length ? [
-        h('p', { className: 'ed-acts' }, [r.preview && agentLink('Open preview', r.preview + servedUrl(PAGE)), pub, drop]),
-        r.preview ? null : h('p', { className: 'ed-note', textContent: 'No preview link was made for this draft.' }),
-        h('details', {}, [h('summary', { textContent: main.length + ' changed file' + (main.length > 1 ? 's' : '') }), h('ul', { className: 'ed-agent-files' }, main.map(function (f) {
-          return h('li', {}, [h('code', { textContent: f.path }), h('span', { textContent: f.status === 'added' ? 'new' : f.status === 'removed' ? 'deleted' : '+' + f.added + ' −' + f.removed })]);
-        }))])] : [h('p', { className: 'ed-acts' }, [drop])]).concat(ask('Ask for a change', 'e.g. Make the heading smaller and add the date'));
-    } else {
-      var said = { published: 'Published. The live site updates in a minute or two; reload then.', cancelled: 'Stopped.', gone: 'That draft was removed.',
-        failed: 'It stopped at “' + (r.step || 'start') + '”. Nothing changed on the site.' }[r.state];
-      if (r.state !== 'failed' && r.state !== 'cancelled') j = {};
-      parts = [said && h('p', { className: 'ed-agent-said', role: 'status', textContent: said }), r.log && h('p', { className: 'ed-acts' }, [agentLink('See why on GitHub', r.log), j.id && drop])]
-        .concat(ask(r.state === 'failed' || r.state === 'cancelled' ? 'Try again' : 'What should change?', 'e.g. Add a page for the March tour, in both languages, and link it in the menu'),
-          h('p', { className: 'ed-note', textContent: 'Claude Code edits the site’s files on a draft. You see a preview first; nothing goes live until you press Publish.' }));
-    }
-    body.replaceChildren.apply(body, parts.concat(err).filter(Boolean));
+      if (m.type === 'ready') { AG.up = true; AG.el.classList.add('ed-agent-up'); agentContext('hello', AG.text); }
+      else if (m.type === 'badge') agentState(m.text);
+      else if (m.type === 'site') reply(agentSite());
+      else if (m.type === 'result') { AG.files = m.files; agentShow(); }
+      else if (m.type === 'show') agentShow(m.path.slice(AG.dir.length));
+      else if (m.type === 'clear') { AG.files = null; agentHide(); }
+      else if (m.type === 'save') reply(agentSave(m.title));
+    };
+    AG.leave = function (e) { if (AG.state) e.preventDefault(); };
+    win.addEventListener('message', AG.on);
+    win.addEventListener('beforeunload', AG.leave);
+    if (!AG.el) return;
+    agentHead();
+    if (!AG.files) agentHide();
+    agentState(AG.state);
+    agentContext('hello');
   }
-  function agentLink(text, url) { return h('a', { className: 'ed-btn', href: url, target: '_blank', rel: 'noopener', textContent: text }); }
+  function openAgent(text) {
+    AG.text = typeof text === 'string' ? text : '';
+    $$('.ed-drawer:not(.ed-agent)', UI).forEach(function (n) { n.remove(); });
+    if (!AG.el) {
+      AG.el = h('aside', { className: 'ed-drawer ed-agent', 'data-ed-ui': '' }, [h('div', { className: 'ed-drawer__head' }), h('div', { className: 'ed-drawer__body ed-agent-help' })]);
+      agentHead();
+      (shell ? shell.root : document.body).append(AG.el);
+      agentConnect();
+    } else if (AG.up) agentContext('context', AG.text);
+    AG.el.hidden = false;
+    if (shell) shell.root.classList.remove('ed-focus');
+  }
+  function agentHead() {
+    $('.ed-drawer__head', AG.el).replaceChildren(h('h2', { textContent: 'Agent · Claude Code' }),
+      h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { AG.el.hidden = true; } } }));
+  }
+  function agentConnect() {
+    if (AG.frame) AG.frame.remove();
+    AG.up = false;
+    AG.el.classList.remove('ed-agent-up');
+    var help = $('.ed-agent-help', AG.el), cmd = (AGENT_CMD || 'npx handpress agent') + ' ' + location.origin;
+    help.replaceChildren(h('p', { role: 'status', textContent: 'Connecting to your computer…' }));
+    AG.frame = h('iframe', { title: 'Claude Code', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network', src: AGENT_URL + '/' });
+    AG.el.append(AG.frame);
+    setTimeout(function () {
+      if (AG.up) return;
+      var copy = tool('Copy', 'Copy the command', function () { navigator.clipboard.writeText(cmd).then(function () { copy.textContent = 'Copied'; }); });
+      help.replaceChildren(h('p', { textContent: 'Claude Code runs in this browser, through a small helper on your own computer. The helper is not answering.' }),
+        h('ol', { className: 'ed-guide' }, [
+          h('li', {}, ['On this computer, open Terminal' + (AGENT_CMD ? '' : ' in the site’s folder') + ' and run:', h('code', { className: 'ed-agent-cmd', textContent: cmd }), copy]),
+          h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
+          h('li', {}, ['Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
+        h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on the computer where the helper runs.' }));
+    }, 3000);
+  }
+  // Everything Claude may see, as it would be if you saved now.
+  async function agentSite() {
+    syncUnits();
+    var site = await api('agent'), text = {}, shas = {}, todo = site.files.slice(), rules = '';
+    async function get(sha) {
+      var r = await fetch('/api/agent/blob?sha=' + sha);
+      if (!r.ok) throw new Error((await r.json().catch(function () { return {}; })).error || 'Could not read the site’s files');
+      return r.text();
+    }
+    async function some() { for (var f; (f = todo.shift());) { shas[f.path] = f.sha; text[f.path] = await get(f.sha); } }
+    await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(some));
+    if (site.rules) rules = await get(site.rules);
+    var mine = await collect();
+    mine.files.forEach(function (f) {
+      if (f.content == null) return;                    // a new image: its name is enough
+      if (shas[site.dir + f.path] !== f.sha) throw new Error(f.path + ' changed since you opened it. Reload the page, then ask again.');
+      text[site.dir + f.path] = f.content;
+    });
+    AG.dir = site.dir; AG.text0 = text; AG.shas = shas; AG.mine = mine.files; AG.files = null;
+    return { dir: site.dir, media: site.media.concat(mine.files.filter(function (f) { return f.base64; }).map(function (f) { return site.dir + f.path; })), rules: rules,
+      globals: GLOBAL_BLOCKS, textPages: TEXT_PAGES, files: Object.keys(text).map(function (p) { return { path: p, content: text[p] }; }) };
+  }
+  // One commit: Claude's files, and your unsaved edits to the files it left alone.
+  async function agentSave(title) {
+    if (busy || !AG.files) throw new Error('There is nothing to save.');
+    busy = true;
+    refreshBar('Saving…');
+    try {
+      var by = {}, html = '';
+      AG.files.forEach(function (f) { by[f.path] = true; });
+      var files = AG.files.map(function (f) { html += f.content; return { path: f.path, content: f.content, sha: AG.shas[f.path] }; });
+      AG.mine.forEach(function (f) { if (f.content != null && !by[AG.dir + f.path]) { html += f.content; files.push({ path: AG.dir + f.path, content: f.content, sha: f.sha }); } });
+      Object.keys(ups).forEach(function (p) { if (html.indexOf(p) >= 0) files.push({ path: AG.dir + p, base64: ups[p].b64 }); });
+      await api('agent/save', { files: files, message: 'Claude: ' + String(title || 'edit the site').slice(0, 150) });
+    } catch (e) { busy = false; refreshBar('Not saved: ' + e.message); throw e; }
+    clearDraft();
+    var seen = AG.files.filter(function (f) { return f.path.indexOf(AG.dir) === 0 && /\.(html|css|js)$/.test(f.path) && !isTextPage(f.path.slice(AG.dir.length)); });
+    var watch = seen.filter(function (f) { return f.path === AG.dir + PAGE; })[0] || seen[0];
+    AG.files = null; AG.state = '';
+    if (watch) waitForPublish(watch.path.slice(AG.dir.length), watch.content, 'Saved. Publishing… this page refreshes by itself when it’s live (about a minute).');
+    else setTimeout(function () { location.reload(); }, 1500);
+    return {};
+  }
+
+  // Claude's version of a page, over the canvas. It has no access to this site's sign-in or storage:
+  // nobody has looked at its scripts yet.
+  function agentShow(page) {
+    if (!AG.files) return;
+    var now = {};
+    AG.files.forEach(function (f) { now[f.path] = f.content; });
+    var has = function (p) { return now[AG.dir + p] != null; };
+    if (!page) {
+      var pages = AG.files.filter(function (f) { return /\.html$/.test(f.path); }).map(function (f) { return f.path.slice(AG.dir.length); });
+      page = has(PAGE) || !pages.length ? PAGE : pages[0];
+    }
+    var html = has(page) ? now[AG.dir + page] : AG.text0[AG.dir + page];
+    if (html == null) return refreshBar('That page is not part of this site’s files.');
+    AG.mine.forEach(function (f) { if (f.content != null && now[AG.dir + f.path] == null) now[AG.dir + f.path] = f.content; });
+    var d = parseHtml(html), base = new URL(servedUrl(page), location.origin).href;
+    var data64 = function (type, s) { return 'data:' + type + ';charset=utf-8,' + encodeURIComponent(s); };
+    var swap = function (sel, a, make) {
+      $$(sel, d).forEach(function (n) {
+        var u; try { u = new URL(n.getAttribute(a), base); } catch (e) { return; }
+        var p = AG.dir + decodeURIComponent(u.pathname).slice(1);
+        if (u.origin === location.origin && now[p] != null) n.setAttribute(a, make(now[p], u));
+      });
+    };
+    swap('link[rel~="stylesheet"][href]', 'href', function (css, u) {
+      return data64('text/css', css.replace(/url\(\s*(["']?)(?!data:|#)([^"')]+)\1\s*\)/g, function (all, q, v) { try { return 'url("' + new URL(v, u).href + '")'; } catch (e) { return all; } }));
+    });
+    swap('script[src]', 'src', function (js) { return data64('text/javascript', js); });
+    $$('img[src]', d).forEach(function (n) { var v = n.getAttribute('src').replace(/^\//, ''); if (upload(v)) n.setAttribute('src', liveUrl(v)); });
+    var shim = '(function(){var s={getItem:function(){return null},setItem:function(){},removeItem:function(){},clear:function(){},key:function(){return null},length:0};' +
+      '["localStorage","sessionStorage"].forEach(function(k){Object.defineProperty(window,k,{value:s})});Object.defineProperty(document,"cookie",{get:function(){return ""},set:function(){}});' +
+      'addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented)return;e.preventDefault();var u=new URL(a.href);' +
+      'if(u.hash&&u.href.split("#")[0]===document.baseURI.split("#")[0]){var t=document.getElementById(decodeURIComponent(u.hash.slice(1)));if(t)t.scrollIntoView();}else parent.postMessage({edHref:a.href},"*");});})()';
+    d.head.prepend(h('script', { textContent: shim }));
+    if (!$('base', d)) d.head.prepend(h('base', { href: base }));
+    agentHide();
+    AG.view = h('iframe', { title: 'Claude’s version of ' + pageLabel(page), className: 'ed-agent-view', 'data-ed-ui': '', sandbox: 'allow-scripts', srcdoc: serialize(d) });
+    if (shell) { shell.over = AG.view; shell.board.append(AG.view); shell.layout(); } else document.body.append(AG.view);
+    refreshBar();
+  }
+  function agentHide() {
+    if (AG.view) AG.view.remove();
+    AG.view = null;
+    if (shell) shell.over = null;
+  }
 
   /* -------------------------------------------------------------- canvas */
   // Direct manipulation: click selects (and stays selected), the ⠿ handle or a library card drags,
@@ -3485,7 +3579,7 @@
     'dialog.ed-shown{position:fixed!important;inset:16px 16px 84px!important;margin:auto!important;max-height:calc(100vh - 110px)!important;overflow:auto!important;z-index:2147482000!important;opacity:1!important;transform:none!important;box-shadow:0 0 0 100vmax rgba(20,15,10,.55)}',
     '.ed-lib{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ed-lib .ed-choice{cursor:grab;touch-action:none;min-height:44px;align-items:center}',
     '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
-    '.ed-agent{display:grid;gap:10px;align-content:start}.ed-agent p{margin:0}.ed-agent textarea{width:100%;box-sizing:border-box}.ed-agent-ask{font-weight:600}.ed-agent-said{white-space:pre-wrap;overflow-wrap:anywhere}.ed-agent-err:empty{display:none}.ed-agent-err{color:#a3261b!important}.ed-agent-here{display:flex;gap:8px;align-items:baseline}.ed-agent-files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}.ed-agent-files li{display:flex;justify-content:space-between;gap:12px}.ed-agent-files code{overflow-wrap:anywhere}.ed-acts{display:flex;flex-wrap:wrap;gap:8px}',
+    '.ed-agent[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{display:none}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}.ed-agent-view{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-board{position:relative}.ed-board .ed-agent-view{position:absolute;inset:0 auto auto 0;z-index:1}',
     '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
     '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',
@@ -3522,7 +3616,7 @@
     '.ed-tabs{display:flex;gap:2px;padding:8px 8px 0}.ed-tabs button{margin:0;flex:1;padding:6px;border:0;border-radius:6px;background:none;color:#666;font:600 12px/1.3 system-ui,sans-serif;cursor:pointer}.ed-tabs button:hover{background:#f2f2f2}.ed-tabs [aria-selected=true]{background:#ededed;color:var(--ed-ink)}',
     '.ed-pagerow{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:7px 8px;border:0;border-radius:6px;background:none;color:inherit;font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pagerow:hover{background:#f2f2f2}.ed-pagerow[aria-current=true]{background:#dcebff;font-weight:600}.ed-pagerow span:not(.ed-i){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.ed-pagerow small{color:#0a5fb8}.ed-wide{width:100%}.ed-side .ed-btn{color:var(--ed-ink);border-color:var(--ed-line);background:#fff}.ed-side .ed-btn:hover{border-color:var(--ed-gold)}.ed-side .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold)}',
     '.ed-right .ed-slide{grid-template-columns:78px minmax(0,1fr) 58px;font-size:12px}.ed-right .ed-field>span{font-size:12px;font-weight:500;color:#555}.ed-right .ed-select{width:100%;border:1px solid var(--ed-line);height:32px}.ed-right .ed-seg button{font-size:12px;padding:6px 4px;margin:0}.ed-right summary{font-size:13px}.ed-left .ed-lib{gap:6px}.ed-left .ed-choice{padding:8px;font-size:12px;margin:0;min-height:36px}.ed-left .ed-choice .ed-thumb{--s:.079;height:52px}',
-    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}.ed-shell .ed-design{width:auto}.ed-nav,.ed-sheet-x{display:none}.ed-bar--top .ed-pagename{flex:none;max-width:150px}',
+    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}@media (min-width:900px){.ed-shell:has(>.ed-agent:not([hidden])){grid-template-columns:248px minmax(0,1fr) 420px}.ed-shell.ed-previewing:has(>.ed-agent:not([hidden])){grid-template-columns:0 minmax(0,1fr) 420px}}.ed-shell .ed-design{width:auto}.ed-nav,.ed-sheet-x{display:none}.ed-bar--top .ed-pagename{flex:none;max-width:150px}',
     // narrow windows: the panels are sheets, opened from the tab bar
     // tablet: the open panel stands beside the page, which shrinks to fit; phone: it covers the lower half
     '@media (max-width:899px){.ed-shell,.ed-shell.ed-focus{grid-template:48px 34px minmax(0,1fr) 54px/minmax(0,1fr)}.ed-stage{grid-area:2/1/4/2}.ed-side{display:none}.ed-bar--top :is(.ed-tools,.ed-ai-btn,.ed-select){display:none}.ed-nav{grid-area:4/1/5/-1;display:flex;background:#fff;border-top:1px solid var(--ed-line);z-index:3}.ed-nav button{flex:1;display:grid;place-items:center;align-content:center;gap:2px;margin:0;padding:4px;border:0;background:none;color:#555;font:11px/1.2 system-ui,sans-serif;cursor:pointer}.ed-nav [aria-pressed=true]{color:#0a5fb8;font-weight:600;background:#eef5ff}.ed-sheet-x{border:0;margin:0;padding:0 14px;background:#fff;color:#0a5fb8;font:600 12px/1.2 system-ui,sans-serif;text-align:right;cursor:pointer}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right,.ed-shell:is([data-sheet=left],[data-sheet=right])>.ed-sheet-x{display:flex;justify-content:flex-end;align-items:center}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right{align-items:stretch;justify-content:flex-start}.ed-previewing>:is(.ed-nav,.ed-sheet-x,.ed-side){display:none!important}.ed-shell.ed-previewing{grid-template:48px 0 minmax(0,1fr) 0/minmax(0,1fr)}.ed-shell>.ed-drawer{width:min(420px,100vw);z-index:4;height:auto;left:auto;border-radius:0}:is(.ed-lib .ed-choice,.ed-layer){touch-action:pan-y}}',

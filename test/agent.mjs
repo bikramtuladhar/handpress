@@ -1,79 +1,179 @@
 /**
- * The Agent panel in a real browser, with GitHub mocked: start, progress, preview, follow-up,
- * publish, discard, failure, and that other editors never see it. Same set-up as test/browser.mjs,
- * plus AGENT_OWNER=admin@example.com and editor2@example.com added to ADMIN_EMAILS.
- *   BASE=http://localhost:8787 MOCK_LOG=/tmp/mock-github.log node test/agent.mjs
+ * The Agent panel in a real browser: real Linux and the real Claude Code, talking to a pretend
+ * Anthropic API that plays a script, with GitHub mocked. Same set-up as test/browser.mjs, plus
+ * AGENT_OWNER=admin@example.com and editor2@example.com added to ADMIN_EMAILS.
+ *   BASE=http://localhost:8787 SITE_ROOT=example/site/ MOCK_LOG=/tmp/mock-github.log node test/agent.mjs
+ * The first run downloads Claude Code (165 MB) into PROFILE, a browser profile that is kept.
  */
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { signSession } from '../src/lib.js';
-const BASE = process.env.BASE || 'http://localhost:8787', LOG = process.env.MOCK_LOG || '/tmp/mock-github.log', SHOTS = process.env.SHOTS;
-const log = () => fs.readFileSync(LOG, 'utf8');
-const browser = await chromium.launch({ channel: 'chrome' });
-const as = async email => {
-  const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
-  await ctx.addCookies([{ name: 'sess', value: await signSession(email, 'testsecret'), url: BASE }, { name: 'ed', value: '1', url: BASE }]);
-  await ctx.addInitScript(() => localStorage.setItem('ed-compact', '1'));
+import { relay, PORT } from '../src/agent/relay.mjs';
+const BASE = process.env.BASE || 'http://localhost:8787', LOG = process.env.MOCK_LOG || '/tmp/mock-github.log', ROOT = process.env.SITE_ROOT, SHOTS = process.env.SHOTS;
+const PROFILE = process.env.PROFILE || path.join(os.tmpdir(), 'handpress-agent-profile');
+const log = () => fs.readFileSync(LOG, 'utf8'), saves = () => (log().match(/^COMMIT /gm) || []).length;
+const w = '/work/';
+
+/* ------------------------------------------------ the pretend API: one script per request */
+const tell = { heading: { file_path: w + 'index.html' } };
+const SCRIPTS = {
+  'Change the heading': [
+    ['Read', { file_path: '/data/owner/.claude/.credentials.json' }], ['Read', { file_path: '/proc/self/environ' }], ['Write', { file_path: '/data/owner/x', content: 'x' }], ['Bash', { command: 'id' }],
+    ['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Bread, slowly', new_string: 'Bread, by hand' }],
+    ['Edit', { ...tell.heading, old_string: '</main>', new_string: '<section><h2>Visit us</h2><p>Any morning.</p></section></main>' }],
+    ['Read', { file_path: w + 'style.css' }], ['Edit', { file_path: w + 'style.css', old_string: '--accent: #9a6b3f', new_string: '--accent: #00ff00' }],
+    ['Write', { file_path: w + 'editor.js', content: 'alert(1)' }], 'The heading now says “Bread, by hand”.'],
+  'Add a page': [['Write', { file_path: w + 'tour.html', content: '<!DOCTYPE html><html><head><title>Tour</title><script>try{parent.document.title="broken out"}catch(e){}document.cookie="x=1";localStorage.setItem("a",1);document.documentElement.id="ran"</script></head><body><main><h1>Our tour</h1></main></body></html>' }], 'Added the tour page.'],
+  'Shared nav': [['Read', { file_path: w + 'about.html' }], ['Edit', { file_path: w + 'about.html', old_string: '<nav data-component="site-nav">', new_string: '<nav data-component="site-nav" class="wide">' }], 'The menu is wider.'],
+  'Slow one': [['Wait'], 'Never']
+};
+const results = [];
+const api = http.createServer(async (req, res) => {
+  let b = ''; for await (const c of req) b += c;
+  const j = b ? JSON.parse(b) : {};
+  if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1}');
+  const words = m => typeof m.content === 'string' ? m.content : m.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+  let script = null, n = 0;
+  for (const m of j.messages) {
+    if (m.role !== 'user') continue;
+    const s = Object.keys(SCRIPTS).find(k => words(m).includes(k));
+    if (s) { script = SCRIPTS[s]; n = 0; }
+    if (Array.isArray(m.content)) for (const c of m.content) if (c.type === 'tool_result') { n++; results[n - 1] = JSON.stringify(c.content); }
+  }
+  const step = (j.tools || []).length && script ? script[n] : 'ok';
+  if (step?.[0] === 'Wait') return;                        // never answers
+  const tool = Array.isArray(step), send = (e, o) => res.write(`event: ${e}\ndata: ${JSON.stringify({ type: e, ...o })}\n\n`);
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  send('message_start', { message: { id: 'msg_' + Math.random(), type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+  send('content_block_start', { index: 0, content_block: tool ? { type: 'tool_use', id: 'toolu_' + n + Date.now(), name: step[0], input: {} } : { type: 'text', text: '' } });
+  send('content_block_delta', { index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(step[1]) } : { type: 'text_delta', text: step || 'ok' } });
+  send('content_block_stop', { index: 0 });
+  send('message_delta', { delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
+  send('message_stop', {}); res.end();
+});
+await new Promise(ok => api.listen(0, '127.0.0.1', ok));
+
+/* ------------------------------------------------ the browser */
+const ctx = await chromium.launchPersistentContext(PROFILE, { channel: 'chrome', viewport: { width: 1400, height: 900 } });
+const signIn = async email => { await ctx.clearCookies(); await ctx.addCookies([{ name: 'sess', value: await signSession(email, 'testsecret'), url: BASE }, { name: 'ed', value: '1', url: BASE }]); };
+const compact = !!process.env.COMPACT;                    // the editor without the workspace around it
+const open = async (at = '/') => {
   const page = await ctx.newPage();
-  await page.addInitScript(() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms >= 4000 && ms <= 5000 ? 400 : ms, ...a); });   // ask 10 times as often
-  page.setDefaultTimeout(20000);
-  page.on('pageerror', e => { throw e; });
-  await page.goto(BASE + '/');
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', e => { if (!/sandbox|cross-origin/i.test(e.message)) console.log('PAGE ERROR', e.message); });
+  page.on('console', m => m.type() === 'error' && process.env.VERBOSE && console.log('[console]', m.text().slice(0, 300)));
+  page.on('dialog', d => d.accept());
+  await page.addInitScript(c => { if (origin === 'null') return; if (c) localStorage.setItem('ed-compact', '1'); else localStorage.removeItem('ed-compact'); }, compact);
+  await page.goto(BASE + at);
   await page.waitForFunction(() => /Click any text|unsaved edit/.test(document.querySelector('.ed-status')?.textContent || ''));
-  await page.locator('.ed-drawer button', { hasText: 'Close' }).click({ timeout: 800 }).catch(() => {});
+  await page.locator('.ed-drawer button', { hasText: 'Close' }).click({ timeout: 500 }).catch(() => {});
   return page;
 };
-const bar = page => page.locator('.ed-bar button', { hasText: /^Agent/ });
-const btn = (page, t) => page.locator('.ed-agent').getByText(t, { exact: true });
 const shot = (page, n) => SHOTS && page.screenshot({ path: `${SHOTS}/${n}.png` });
+const agentBtn = page => page.locator('.ed-bar button', { hasText: /^Agent/ });
+const status = (page, re) => page.waitForFunction(s => new RegExp(s).test(document.querySelector('.ed-status')?.textContent || ''), re.source)
+  .catch(async e => { await shot(page, 'agent-fail'); throw new Error(`Waited for ${re}, but the bar says: ${await page.locator('.ed-status').first().textContent()}`); });
+const local = p => fs.readFileSync(ROOT + p, 'utf8');
 
-const other = await as('editor2@example.com');
-await other.waitForTimeout(500);
-assert.equal(await bar(other).isVisible(), false, 'hidden from other editors');
-assert.equal(await other.evaluate(() => fetch('/api/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"prompt":"x"}' }).then(r => r.status)), 403);
-await other.context().close();
+await signIn('editor2@example.com');
+const other = await open();
+await other.waitForTimeout(300);
+assert.equal(await agentBtn(other).isVisible(), false, 'hidden from other editors');
+assert.deepEqual(await other.evaluate(() => Promise.all(['agent', 'agent/blob?sha=' + 'a'.repeat(40)].map(p => fetch('/api/' + p).then(r => r.status)))), [403, 403]);
+await other.close();
 
-const page = await as('admin@example.com');
-// drafts left by an earlier run would be picked up again, as they should
-await page.evaluate(async () => { for (const d of (await (await fetch('/api/agent')).json()).drafts) await fetch('/api/agent/discard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(d) }); });
-await page.locator('main h1').click();
-await bar(page).click();
-await page.locator('.ed-agent textarea').fill('Add a tour page');
+await signIn('admin@example.com');
+let page = await open();
+await page.evaluate(() => localStorage.removeItem('ed-draft'));   // left by a run that stopped halfway
+await page.close();
+page = await open();
+await agentBtn(page).click();
+await page.getByText('npx handpress agent ' + BASE).waitFor();
 await shot(page, 'agent-1');
-await page.locator('.ed-agent .ed-btn--gold').click();
-await page.locator('.ed-agent-step').waitFor();
-await page.waitForFunction(() => /Claude is editing/.test(document.querySelector('.ed-agent-step')?.textContent || ''));
+const r = await relay({ sites: [BASE], test: { api: `http://pretend.test:${api.address().port}` } });
+console.log('owner only, helper missing ok');
+
+// the helper itself: this address only, this site only, and no way out but Anthropic
+{
+  const get = (p, headers = {}) => new Promise(ok => http.get({ host: '127.0.0.1', port: PORT, path: p, headers }, m => { m.resume(); ok(m); }));
+  assert.equal((await get('/')).headers['content-security-policy'], `frame-ancestors ${BASE}`);
+  assert.equal((await get('/', { host: `evil.example:${PORT}` })).statusCode, 403);
+  for (const p of ['/vm/../package.json', '/vm/%2e%2e/package.json', '/relay.mjs', '/etc/passwd', '/parse5/../../../package.json']) assert.equal((await get(p)).statusCode, 404, p);
+  const { WebSocket } = await import('ws');
+  const dial = (origin, host, port) => new Promise(ok => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/net/`, { origin });
+    ws.on('error', () => ok('no'));
+    ws.on('open', () => { const b = Buffer.alloc(8 + host.length); b[0] = 1; b.writeUInt32LE(1, 1); b[5] = 1; b.writeUInt16LE(port, 6); b.write(host, 8); ws.send(b); });
+    ws.on('message', m => { if (m[0] === 4) { ws.close(); ok('closed ' + m[5]); } });
+  });
+  assert.equal(await dial(BASE, 'api.anthropic.com', 443), 'no', 'another page cannot use the connection');
+  for (const [host, port] of [['example.com', 443], ['api.anthropic.com', 80], ['127.0.0.1', PORT], ['localhost', 22]]) assert.equal(await dial(`http://127.0.0.1:${PORT}`, host, port), 'closed 72', host);
+}
+console.log('helper refuses everything else ok');
+
+// an unsaved edit of the owner's goes along
+const canvas = compact ? page.mainFrame() : page.frame({ name: 'ed-canvas' });
+await page.locator('.ed-drawer:visible button', { hasText: 'Close' }).click();
+await canvas.locator('main p').first().click();
+await page.keyboard.press('End'); await page.keyboard.type(' Mine.');
+await status(page, /1 unsaved edit/);
+await agentBtn(page).click();
+await page.locator('.ed-agent button', { hasText: 'Connect' }).click();
+const vm = page.frameLocator('.ed-agent-frame');
+await vm.locator('textarea').waitFor({ timeout: +process.env.FIRST || 90000 });
+await vm.getByText('Claude also gets your 1 unsaved edit.').waitFor();
 await shot(page, 'agent-2');
-assert.match(log(), /DISPATCH .*Add a tour page.*about the element with data-e/);
-await page.reload();                                      // the job goes on without the page
-await page.waitForFunction(() => [...document.querySelectorAll('.ed-bar button')].some(b => /Agent · ready/.test(b.textContent)), null, { timeout: 25000 });
-await page.locator('.ed-drawer button', { hasText: 'Close' }).click({ timeout: 800 }).catch(() => {});
-await bar(page).click();
-assert.match(await btn(page, 'Open preview').getAttribute('href'), /^https:\/\/a-[a-z0-9]{10}-site\.example\.workers\.dev\/$/);
-assert.equal(await page.locator('.ed-agent-files li').count(), 2, 'generated files are left out');
+const send = async text => { await vm.locator('textarea').fill(text); await vm.getByRole('button', { name: 'Send to Claude' }).click(); };
+const t0 = Date.now(), before = saves();
+await send('Change the heading');
+await status(page, /Claude is working on a copy/);
+await vm.getByText('The heading now says').waitFor({ timeout: 20000 });
+console.log(`first answer after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+for (const i of [0, 1, 2, 3]) assert.match(results[i], /denied|not allowed|permission|No such tool|haven't granted/i, `step ${i} refused: ${results[i]}`);
+const view = page.frameLocator('.ed-agent-view');
+await view.getByText('Bread, by hand').waitFor();
+await view.getByText('Mine.').waitFor();
+await vm.getByText('Claude also tried to change editor.js').waitFor();
+assert.equal(await view.locator('html').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()), '#00ff00', 'its styles, too');
+await status(page, /Claude’s version/);
+assert.equal(saves(), before, 'nothing saved without a click');
 await shot(page, 'agent-3');
-console.log('start, progress, reload, preview ok');
+console.log('edit, preview, limits ok');
 
-await page.locator('.ed-agent textarea').fill('Smaller heading');
-await btn(page, 'Send to Claude').click();
-await page.locator('.ed-agent-step').waitFor();
-await page.locator('.ed-agent-files').waitFor({ state: 'attached', timeout: 30000 });
-const ids = [...log().matchAll(/DISPATCH .*?"id":"(\w+)"/g)].map(m => m[1]);
-assert.equal(ids.at(-1), ids.at(-2), 'a follow-up continues the same draft');
-assert.ok(!/MERGE/.test(log()), 'nothing published without a click');
-await btn(page, 'Publish').click();
-await page.getByText(/^Published\./).waitFor();
-assert.match(log(), new RegExp(`MERGE .*"base":"main"[\\s\\S]*DELETE git/refs/heads/agent/${ids.at(-1)}`));
-console.log('follow-up, publish ok');
+await send('Add a page');
+await vm.getByText('Added the tour page.').waitFor({ timeout: 20000 });
+await vm.getByRole('button', { name: 'tour.html' }).click();
+await view.getByText('Our tour').waitFor();
+assert.equal(await view.locator('html').getAttribute('id'), 'ran', 'its scripts run');
+assert.notEqual(await page.title(), 'broken out', 'and reach nothing');
+await vm.getByRole('button', { name: 'Save', exact: true }).click();
+if (!compact) await vm.getByText('Saved. The site updates').waitFor();   // there the page reloads at once, panel and all
+else await page.waitForEvent('load');
+assert.equal(saves(), before + 1, 'one commit');
+assert.match(log().trim().split('\n').at(-1), /COMMIT Claude: Change the heading :: (?=.*index\.html)(?=.*style\.css)(?=.*tour\.html)/);
+assert.match(local('index.html'), /Mine\.[\s\S]*Bread, by hand[\s\S]*<h2 data-e="t\d+">Visit us<\/h2>/);
+assert.match(local('tour.html'), /<h1 data-e="t\d+">Our tour/);
+assert.doesNotMatch(local('editor.js'), /^alert/);
+console.log('follow-up, new page, one save ok');
+await status(page, /Click any text/);
+assert.match(await (compact ? page.mainFrame() : page.frame({ name: 'ed-canvas' })).locator('h1').first().textContent(), /by hand/);
+if (compact) { await agentBtn(page).click(); await vm.locator('textarea').waitFor({ timeout: 30000 }); }
 
-await page.locator('.ed-agent textarea').fill('FAIL please');
-await page.locator('.ed-agent .ed-btn--gold').click();
-await page.getByText(/It stopped at “Claude is editing”/).waitFor({ timeout: 30000 });
-assert.match(await page.locator('.ed-agent textarea').inputValue(), /FAIL please/, 'the request is kept for another try');
+await send('Slow one');
+await vm.getByText('Claude is thinking').waitFor();
+await vm.getByRole('button', { name: 'Stop' }).click();
+await vm.getByText('Stopped. Nothing changed.').waitFor();
+await status(page, /Click any text/);
+await send('Change the heading');                         // the words are gone now: Claude's edit fails, the style is already there
+await vm.getByRole('button', { name: 'Discard' }).click({ timeout: 20000 });
+await vm.getByText('Discarded. Nothing changed.').waitFor();
+await status(page, /Click any text/);
+assert.equal(await page.locator('.ed-agent-view').count(), 0);
+assert.equal(saves(), before + 1);
 await shot(page, 'agent-4');
-await btn(page, 'Discard').click();
-await page.getByText('What should change?').first().waitFor();
-assert.equal(await page.evaluate(() => localStorage.getItem('ed-agent')), null);
-console.log('failure, discard ok');
-await browser.close();
+console.log('stop, discard ok');
+await ctx.close(); r.close(); api.close();

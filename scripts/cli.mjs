@@ -4,6 +4,7 @@
  *   handpress keys "<glob>" [--global "header, footer"]   add the keys the editor edits by
  *   handpress components "<glob>" [--sync] [--from page.html]   check that shared components match, or make them
  *   handpress blank <page.html> [--title "My site"] [--kit landing]   a new page to build with the editor's AI
+ *   handpress agent <https://your-site>          run on your own computer: Claude Code for the editor's Agent panel
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,7 @@ const usage = () => {
   console.error(`handpress install <site-directory> [--php]
 handpress keys "<glob>" [--global "header, footer"]
 handpress components "<glob>" [--sync] [--from page.html]
+handpress agent <https://your-site> [another address]
 handpress blank <page.html> [--title "My site"] [--kit ${kits().map(k => k.id).join('|')}]`);
   process.exit(1);
 };
@@ -122,6 +124,17 @@ a { color: var(--accent); }
 </body></html>
 `));
   console.log('wrote', dest, '\nNext: list it under pages (or set newPages: true), sign in, and click the empty canvas.');
+} else if (command === 'agent') {
+  const sites = rest.filter(a => !a.startsWith('--'));
+  if (!sites.length) usage();
+  const { relay, PORT } = await import('../src/agent/relay.mjs');
+  try {
+    const { origins } = await relay({ sites });
+    console.log(`Claude Code is ready for ${origins.join(' and ')}\nOpen the Agent panel there, in Chrome or Edge on this computer. Keep this window open; Ctrl+C stops it.`);
+  } catch (e) {
+    console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. It is probably already running in another window.` : e.code === 'ERR_INVALID_URL' ? 'That is not a web address. Example: handpress agent https://example.com' : e.message);
+    process.exit(1);
+  }
 } else {
   usage();
 }

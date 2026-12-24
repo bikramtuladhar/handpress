@@ -9,7 +9,7 @@
  *   GET  /api/file?path=    a file as GitHub currently has it, with its blob sha
  *   GET  /api/pages         the pages in the repository (with newPages on)
  *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
- *   /api/agent              the owner's coding agent (see agent.js)
+ *   /api/agent              files for the owner's coding agent, and its save (see agent.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
@@ -93,7 +93,8 @@ async function api(req, env, url) {
   const ag = /^\/api\/agent(?:\/([a-z]+))?$/.exec(url.pathname);
   if (ag && (req.method === 'GET' || req.method === 'POST')) {
     const q = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await req.json();
-    return json(await agent(env, (path, init) => gh(env, path, init), req.method, ag[1], q, email));
+    const out = await agent({ env, cfg, gh: (path, init) => gh(env, path, init), commit: (files, message, by) => commit(env, files, message, by) }, req.method, ag[1], q, email);
+    return out instanceof Response ? out : json(out);
   }
 
   if (route === 'POST /api/save') {
@@ -101,7 +102,7 @@ async function api(req, env, url) {
     if (!Array.isArray(files) || !files.length || files.length > 60) throw fail(400, 'Nothing to save');
     const bad = files.map(f => checkFile(f, cfg)).find(Boolean);
     if (bad) throw fail(400, bad);
-    return json(await commit(env, files, message, email));
+    return json(await commit(env, files, message, email, p => inRepo(env, p)));
   }
 
   throw fail(404, 'Unknown API route');
@@ -125,20 +126,20 @@ async function gh(env, path, init = {}) {
 
 // One commit for the whole save. Each text file carries the blob sha it was loaded at; if GitHub
 // has a different version now, someone saved in between and the whole save is refused.
-async function commit(env, files, message, email) {
+async function commit(env, files, message, email, at = p => p) {
   const branch = env.GITHUB_BRANCH;
   const head = (await gh(env, `git/ref/heads/${branch}`)).object.sha;
   const baseTree = (await gh(env, `git/commits/${head}`)).tree.sha;
   const current = new Map((await gh(env, `git/trees/${baseTree}?recursive=1`)).tree.map(t => [t.path, t.sha]));
-  const stale = files.filter(f => f.sha && current.get(inRepo(env, f.path)) !== f.sha).map(f => f.path);
+  const stale = files.filter(f => f.sha && current.get(at(f.path)) !== f.sha).map(f => f.path);
   if (stale.length) throw fail(409, `Changed since you opened it: ${stale.join(', ')}. Reload the page and redo your edit.`);
   // A text file sent without a sha is a new file: it must not overwrite one that exists.
-  const taken = files.filter(f => f.content != null && !f.sha && current.has(inRepo(env, f.path))).map(f => f.path);
+  const taken = files.filter(f => f.content != null && !f.sha && current.has(at(f.path))).map(f => f.path);
   if (taken.length) throw fail(409, `Already exists: ${taken.join(', ')}. Pick another name.`);
 
   const tree = [];
   for (const f of files) {
-    const entry = { path: inRepo(env, f.path), mode: '100644', type: 'blob' };
+    const entry = { path: at(f.path), mode: '100644', type: 'blob' };
     if (f.base64) entry.sha = (await gh(env, 'git/blobs', { method: 'POST', body: JSON.stringify({ content: f.base64, encoding: 'base64' }) })).sha;
     else entry.content = f.content;
     tree.push(entry);

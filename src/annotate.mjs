@@ -161,7 +161,7 @@ export function syncComponents(pages, { from = null, write = false, only = null 
   return { files, drift, names: Object.fromEntries(Object.entries(copies).map(([k, v]) => [k, v.length])) };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (typeof process !== 'undefined' && import.meta.url === `file://${process.argv?.[1]}`) {
   const args = process.argv.slice(2);
   const gi = args.indexOf('--global');
   const globals = gi < 0 ? [] : (args[gi + 1] || '').split(',').map(s => s.trim()).filter(Boolean);

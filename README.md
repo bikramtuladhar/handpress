@@ -57,7 +57,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Short help by task (add, arrange, style, AI, pages, saving), with buttons that take you there, and your own tips for each page with *Show me*. A three-line welcome shows once. |
 | **AI assistant** | One box in the side panel, always about the selected block. Say what you want and how much may change: **only this** block's look, **everything inside** it, **only the words** (layout and keys kept), or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. The answer shows on the page itself: **Keep** it, **Try again**, **Discard** it, or edit its HTML first. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Connect it once in **AI settings**: [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. A kept version undoes, drafts and saves like any typed change. |
-| **Agent** | For the site's owner: describe a bigger change and [Claude Code](https://code.claude.com) makes it in the repository's files, in a GitHub job on the owner's own Claude subscription. The panel shows progress, a preview link and the changed files; nothing is live until **Publish**. See [The agent](#the-agent). |
+| **Agent** | For the site's owner: describe a bigger change and [Claude Code](https://code.claude.com) makes it, running inside the browser on the owner's own Claude subscription. The result shows on the canvas; nothing is live until **Save**. See [The agent](#the-agent). |
 | **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas): click the canvas to start from a **starter kit** (landing page, studio / portfolio, the bakery example), a section, or a description for the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
 ![Trying AI's version of a block before keeping it](docs/images/lists.png)
@@ -173,23 +173,34 @@ for a header and footer found by selector, one per page.
 
 ## The agent
 
-Optional, Worker only. It runs on one person's Claude subscription, so only `AGENT_OWNER` sees it. Other
-editors cannot start it: a personal plan is not for serving other people.
+Optional, Worker only. The Agent panel runs the real [Claude Code](https://code.claude.com) inside your
+browser, in a small Linux ([unkernel](https://www.npmjs.com/package/unkernel)), on your own Claude
+subscription. No API key, no server, no build job: an answer starts in seconds. Only `AGENT_OWNER` sees
+it, because a personal plan is not for serving other people.
 
-1. The repository must be private. Copy `docs/agent.yml` to `.github/workflows/agent.yml`, and write the
-   site's rules for the agent in `.github/agent.md`. The job expects content in `public/` (and
-   `i18n/*.json`) and an `npm run build`; adapt those lines if yours differ.
-2. Run `claude setup-token` and save the result as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. It
-   lasts a year. No API key is used: the job removes any it finds, and stops if the token fails.
-3. Add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and `"preview_urls": true` to the
-   Worker's config.
-4. Give the Worker's `GITHUB_TOKEN` “Actions: read and write” as well as Contents, and set the Worker
-   secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
+1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
+2. On the owner's computer, run `npx handpress agent https://your-site` and leave it running. A web page
+   cannot open plain network connections, so this small helper carries Claude Code's, to Anthropic only.
+3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, and sign in
+   to Claude once. The first time, the browser downloads Claude Code (165 MB) and keeps it.
 
-The job that runs Claude can only read the repository and has no Cloudflare token. A second job takes its
-patch, refuses anything but site content (no workflows, server code, config, or the editor itself),
-builds, and uploads a preview. Publish merges exactly the commit that was previewed. A preview link is
-hard to guess but open to anyone who has it.
+Optional: write the site's rules for Claude in `.github/agent.md`, and set `"agentCommand"` in the
+`EDITOR` config if the owner starts the helper in another way.
+
+Claude gets a copy of the site's text files with your unsaved edits. While it works, editing waits. Then
+its version is on the canvas: ask for a change, **Discard** it, or **Save** it as one commit. New elements
+get their keys, and a shared component changed on one page is copied to the others.
+
+What keeps it safe:
+
+- The helper listens on `127.0.0.1` only, lets only the site you named show it, and connects only to
+  Anthropic (`api.anthropic.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`), port 443. The
+  traffic is encrypted from Claude Code to Anthropic; the helper cannot read it.
+- The Claude login stays in this browser, under the helper's address. Your website cannot read it.
+- Claude can read, search, edit and write files in its copy. It has no shell, and cannot read its own login.
+- Only site content is accepted (`SITE_DIR` and `i18n/*.json`), never workflows, server code, config or the
+  editor itself. The panel checks this, and the Worker checks it again.
+- Until you save, its pages are shown in a sandbox that cannot reach your sign-in.
 
 ## How it works
 
@@ -197,7 +208,8 @@ hard to guess but open to anyone who has it.
 |---|---|
 | `src/annotate.mjs` | Run over your pages once. Adds `data-e` keys so the editor can match an element in the live page with the same element in the file. |
 | `src/editor.js` | The browser half. Fetches the page's **source**, keeps it as a second DOM, and applies each edit to both. |
-| `src/agent.js` | The Agent panel's back end: starts the GitHub job, reads its draft, publishes or discards it. |
+| `src/agent.js` | The Agent panel's back end: hands out the site's files, and commits what Claude changed. |
+| `src/agent/` | The Agent panel itself: the helper on the owner's computer (`relay.mjs`) and the page it serves, which runs Linux and Claude Code. |
 | `src/ai.js` | Passes AI requests on to a provider, for signed-in editors only. Part of the Worker. |
 | `src/worker.js` | The server half. Google sign-in, a strict allowlist, one commit per save. |
 
@@ -242,7 +254,8 @@ Everything else is closed by default:
 - The only outside hosts are `accounts.google.com` (the sign-in button),
   `oauth2.googleapis.com` (checking the sign-in token) and, for the Worker, `api.github.com`
   (reading files and committing saves; `GITHUB_API` overrides it). When an editor uses the AI, the
-  chosen provider gets the request, and `models.dev` is read for opencode's model list. The PHP half writes to disk
+  chosen provider gets the request, and `models.dev` is read for opencode's model list. The Agent panel
+  downloads Claude Code from `registry.npmjs.org` and talks to Anthropic. The PHP half writes to disk
   and never calls GitHub; it has no AI relay, so only OpenRouter works there. There is no telemetry.
 
 ## Working on Handpress

@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { signSession, readSession, isAdmin, isEditable, isUpload, checkFile, repoPath } from './src/lib.js';
 import { annotate, syncComponents } from './src/annotate.mjs';
 import { aiAsk, aiModels, aiInfo } from './src/ai.js';
-import { agent, isOwner, agentMayChange } from './src/agent.js';
+import { agent, isOwner } from './src/agent.js';
+import { agentMayChange } from './src/lib.js';
 
 const cfg = {
   pages: ['index.html', 'about.html'],
@@ -158,43 +159,32 @@ assert.match(annotate('<main><p>Hi</p><a class="ig" href="https://example.com"><
   assert.deepEqual(aiInfo(env).keys, ['cloudflare']);
 }
 
-// the agent: owner only, site content only, and only the previewed commit is published
+// the agent: owner only, and site content only, both ways
 {
-  const env = { AGENT_OWNER: 'Owner@example.com', GITHUB_BRANCH: 'main', SITE_DIR: 'public' }, me = 'owner@example.com', id = 'abcdefghij', run = 'klmnopqrst';
+  const env = { AGENT_OWNER: 'Owner@example.com', GITHUB_BRANCH: 'main', SITE_DIR: 'public' }, me = 'owner@example.com', cfg = { pages: ['index.html'], uploadDir: 'uploads' };
   assert.ok(isOwner(env, me)); assert.ok(!isOwner(env, 'editor@example.com')); assert.ok(!isOwner({}, me)); assert.ok(!isOwner({ AGENT_OWNER: '' }, ''));
   for (const p of ['public/index.html', 'public/css/site.css', 'public/ne/about.html', 'i18n/ne.json']) assert.ok(agentMayChange(p, 'public'), p);
-  for (const p of ['.github/workflows/agent.yml', 'worker/index.js', 'wrangler.jsonc', 'package.json', 'scripts/i18n.mjs', 'public/editor.js', 'public/admin.html', 'public/../wrangler.jsonc', 'i18n/x/y.json', 'publicx/a'])
+  for (const p of ['.github/workflows/deploy.yml', 'worker/index.js', 'wrangler.jsonc', 'package.json', 'scripts/i18n.mjs', 'public/editor.js', 'public/admin.html', 'public/../wrangler.jsonc', 'i18n/x/y.json', 'publicx/a', 'README.md'])
     assert.ok(!agentMayChange(p, 'public'), p);
-  const calls = [];
-  let files = [{ filename: 'public/index.html', status: 'modified', additions: 1, deletions: 1 }], runs = [];
-  const gh = async (path, init = {}) => {
-    calls.push([init.method || 'GET', path, init.body && JSON.parse(init.body)]);
-    if (path.startsWith('git/ref/')) return { object: { sha: 'tip' } };
-    if (path.includes('/runs?')) return { workflow_runs: runs };
-    if (path.endsWith('/jobs')) return { jobs: [{ steps: [{ name: 'Install tools', status: 'completed', conclusion: 'success' }, { name: 'Claude is editing', status: 'in_progress' }] }] };
-    if (path.startsWith('compare/')) return { files, behind_by: 0, commits: [{ sha: 'tip', commit: { message: 'Agent: Do it\n\nDone.\n\nPreview: https://a-abcdefghij-site.me.workers.dev\n' } }] };
-    return { sha: 'merged' };
-  };
-  const go = (method, action, q, who = me) => agent(env, gh, method, action, q, who);
-  await assert.rejects(go('POST', undefined, { prompt: 'x' }, 'editor@example.com'), e => e.status === 403);
+  const calls = [], saved = [], sha = 'a'.repeat(40);
+  const tree = ['public/index.html', 'public/img/a.jpg', 'public/editor.js', 'wrangler.jsonc', 'README.md', '.github/agent.md', 'i18n/ne.json'].map(path => ({ path, sha, type: 'blob', size: 9 }));
+  const gh = async path => { calls.push(path); return path.startsWith('git/trees/') ? { tree } : { content: btoa('hi') }; };
+  const go = (method, action, q = {}, who = me) => agent({ env, cfg, gh, commit: async (...a) => { saved.push(a); return { commit: 'c' }; } }, method, action, q, who);
+  for (const a of [['GET'], ['GET', 'blob', { sha }], ['POST', 'save', { files: [] }]]) await assert.rejects(go(a[0], a[1], a[2], 'editor@example.com'), e => e.status === 403);
   assert.equal(calls.length, 0, 'refused before GitHub is asked anything');
-  await assert.rejects(go('POST', undefined, { prompt: ' ' }), e => e.status === 400);
-  await assert.rejects(go('GET', undefined, { id: '../../x' }), e => e.status === 400);
-  const started = await go('POST', undefined, { prompt: 'Do it' });
-  assert.match(started.id, /^[a-z0-9]{10}$/); assert.deepEqual(calls.at(-1)[2], { ref: 'main', inputs: { ...started, prompt: 'Do it' } });
-  assert.equal((await go('GET', undefined, { id, run })).state, 'queued');
-  runs = [{ id: 1, display_title: `Agent ${id} ${run}`, status: 'in_progress' }];
-  assert.equal((await go('GET', undefined, { id, run })).step, 'Claude is editing');
-  runs = [{ id: 1, display_title: `Agent ${id} ${run}`, status: 'completed', conclusion: 'success' }];
-  const ready = await go('GET', undefined, { id, run });
-  assert.deepEqual([ready.state, ready.title, ready.summary, ready.preview, ready.sha], ['ready', 'Do it', 'Done.', 'https://a-abcdefghij-site.me.workers.dev', 'tip']);
-  await assert.rejects(go('POST', 'publish', { id, sha: 'older' }), e => e.status === 409);
-  files = [{ filename: 'public/a.html', previous_filename: 'worker/index.js' }];
-  await assert.rejects(go('POST', 'publish', { id, sha: 'tip' }), /may not change worker/);
-  assert.ok(!calls.some(c => c[1] === 'merges'));
-  files = [{ filename: 'public/index.html' }];
-  assert.equal((await go('POST', 'publish', { id, sha: 'tip' })).commit, 'merged');
-  assert.deepEqual(calls.find(c => c[1] === 'merges')[2].head, 'tip');
+  const site = await go('GET');
+  assert.deepEqual([site.dir, site.files.map(f => f.path), site.media, site.rules], ['public/', ['public/index.html', 'i18n/ne.json', 'README.md'], ['public/img/a.jpg'], sha]);
+  assert.equal(await (await go('GET', 'blob', { sha })).text(), 'hi');
+  await assert.rejects(go('GET', 'blob', { sha: '../../x' }), e => e.status === 400);
+  const page = '<!DOCTYPE html><html><body>x</body></html>', bad = (f, why) => assert.rejects(go('POST', 'save', { files: [{ path: 'public/index.html', content: page, sha }, f] }), why);
+  await bad({ path: 'worker/index.js', content: 'x' }, /may not change worker/);
+  await bad({ path: 'public/css/../../wrangler.jsonc', content: 'x' }, /may not change/);
+  await bad({ path: 'public/about.html', content: '<p>cut' }, /not a full HTML page/);
+  await bad({ path: 'i18n/ne.json', content: '{' }, /not valid JSON/);
+  await bad({ path: 'public/x.jpg', base64: 'aaaa' }, /not a text file/);
+  assert.equal(saved.length, 0);
+  await go('POST', 'save', { files: [{ path: 'public/index.html', content: page, sha }, { path: 'public/css/a.css', content: 'a{}', sha }, { path: 'public/uploads/x.jpg', base64: 'aaaa' }], message: 'm' });
+  assert.deepEqual([saved.length, saved[0][1], saved[0][2]], [1, 'm', me]);
 }
 
 // the example site ships keyed
