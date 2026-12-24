@@ -358,15 +358,16 @@
   }
 
   /* ---------------------------------------------------------- workspace */
-  // On a wide screen the editor is a workspace, laid out like a design tool: the page sits in a frame in
-  // the middle (at a real desktop, tablet or phone width, scaled to fit), pages, layers and blocks are on
-  // the left, and the properties of the selection on the right. Two copies of this file run: the one in
-  // the window only builds the frame around the page (openShell); the one inside the page's frame is the
-  // editor, and draws its panels into the window. On small screens, or where a site forbids being framed,
-  // the editor runs in the page itself, with one bar at the bottom.
+  // The editor is a workspace, laid out like a design tool: the page sits in a frame in the middle (at a
+  // real desktop, tablet or phone width, scaled to fit), pages, layers and blocks are on the left, and
+  // the properties of the selection on the right. Under 900 px the side panels become sheets, opened
+  // from a tab bar at the bottom. Two copies of this file run: the one in the window only builds the
+  // frame around the page (openShell); the one inside the page's frame is the editor, and draws its
+  // panels into the window. Where a site forbids being framed, the editor runs in the page itself, with
+  // the same panels and one bar at the bottom.
   var DEVICES = { desktop: 0, tablet: 820, phone: 390 };
   function openShell() {
-    var root = document.documentElement, S = window.edShell = { device: 'desktop', zoom: 0, z: 1, tab: 'layers', open: {} };
+    var root = document.documentElement, S = window.edShell = { device: 'desktop', auto: true, zoom: 0, z: 1, tab: 'layers', open: {} };
     var frame = S.frame = h('iframe', { title: 'The page you are editing', src: location.pathname + location.search + location.hash });
     frame.name = 'ed-canvas';
     S.board = h('div', { className: 'ed-board' }, [frame]);
@@ -374,15 +375,26 @@
       S.top = h('div', { className: 'ed-top' }, [h('span', { className: 'ed-status', textContent: 'Loading…' })]),
       S.left = h('div', { className: 'ed-side ed-left' }),
       S.stage = h('div', { className: 'ed-stage' }, [S.board]),
-      S.right = h('div', { className: 'ed-side ed-right' })
+      S.right = h('div', { className: 'ed-side ed-right' }),
+      S.nav = h('nav', { className: 'ed-nav', 'aria-label': 'Panels' }),
+      h('button', { type: 'button', className: 'ed-sheet-x', textContent: 'Close panel', on: { click: function () { S.sheet(''); } } })
     ]);
+    S.narrow = function () { return innerWidth < 900; };
+    S.sheet = function (name) {                            // which panel is open on a narrow window: left, right or none
+      if (!S.narrow()) name = '';
+      S.root.setAttribute('data-sheet', name || '');
+      S.layout();
+      if (S.onSheet) S.onSheet();
+    };
     S.layout = function () {
-      var bare = S.root.classList.contains('ed-previewing') && S.device === 'desktop', pad = bare ? 0 : 20;
+      if (S.auto) S.device = innerWidth < 600 ? 'phone' : S.narrow() ? 'tablet' : 'desktop';
+      var small = innerWidth < 600 && S.device === 'phone';  // on a phone, the page is as wide as the phone
+      var bare = small || (S.root.classList.contains('ed-previewing') && S.device === 'desktop'), pad = bare ? 0 : S.narrow() ? 10 : 20;
       var aw = S.stage.clientWidth - pad * 2, ah = S.stage.clientHeight - pad * 2;
       if (aw < 50 || ah < 50) return;
-      var w = DEVICES[S.device] || (bare ? aw : Math.max(1280, aw));
+      var w = small ? aw : DEVICES[S.device] || (bare ? aw : Math.max(1280, aw));
       var z = S.z = bare ? 1 : S.zoom || Math.min(1, aw / w), tall = ah / z;
-      if (S.device === 'phone') tall = Math.min(tall, 844); else if (S.device === 'tablet') tall = Math.min(tall, 1180);
+      if (small) tall = ah; else if (S.device === 'phone') tall = Math.min(tall, 844); else if (S.device === 'tablet' && !S.auto) tall = Math.min(tall, 1180);
       frame.style.cssText = 'width:' + w + 'px;height:' + tall + 'px;transform:scale(' + z + ')';
       S.board.style.cssText = 'width:' + w * z + 'px;height:' + tall * z + 'px';
       S.stage.style.padding = pad + 'px';
@@ -405,7 +417,7 @@
     addEventListener('keydown', function (e) {
       var mod = e.metaKey || e.ctrlKey, w = frame.contentWindow;
       if (e.key === 'Escape') closeMenu();
-      if (e.target.closest('input, textarea, select, dialog, .ed-ai, .ed-menu') && !(mod && e.key === 's')) return;
+      if (e.target.closest('input, textarea, select, dialog, .ed-menu') && !(mod && e.key === 's')) return;
       if (w && w.edKey) w.edKey(e);
     }, true);
     addEventListener('pointerdown', function (e) { if (!e.target.closest('.ed-menu')) closeMenu(); }, true);
@@ -416,15 +428,15 @@
       S.setZoom(Math.max(.25, Math.min(2, S.z * Math.exp(-e.deltaY / 300))));
     }, { passive: false });
     S.setZoom = function (z) { S.zoom = z; S.layout(); };
-    S.setDevice = function (d) { S.device = d; S.zoom = 0; S.layout(); };
+    S.setDevice = function (d) { S.auto = false; S.device = d; S.zoom = 0; S.layout(); };
     root.classList.add('ed-shell-on');
     document.body.append(S.root);
     new ResizeObserver(S.layout).observe(S.stage);
   }
   async function start() {
     var bar = false;
-    try { bar = !!localStorage.getItem('ed-compact'); } catch (e) { /* storage off */ }   // set it to keep the one-bar layout on a wide screen
-    if (shell || bar || parent !== window || innerWidth < 900) return boot();
+    try { bar = !!localStorage.getItem('ed-compact'); } catch (e) { /* storage off */ }   // set it to edit without a frame (the tests do)
+    if (shell || bar || parent !== window) return boot();
     try { await api('config'); } catch (e) { return; }      // not an editable site, or the API is not reachable
     openShell();
   }
@@ -433,6 +445,7 @@
   var ICONS = {
     menu: 'M3 4.5h10M3 8h10M3 11.5h10', select: 'M4 2.5l8.5 5-3.8 1-1.9 3.6z', text: 'M3.5 4.5v-1h9v1M8 3.5v9M6.3 12.5h3.4',
     image: 'M2.5 3h11v10h-11zM2.8 11l3.2-3.4 2.4 2.3 1.8-1.7 3 2.8M10.4 5.6v.1', box: 'M5 2v12M11 2v12M2 5h12M2 11h12',
+    sliders: 'M2.5 5h6M11.5 5h2M10 3.5v3M2.5 11h2M7.5 11h6M6 9.500v3',
     section: 'M2.5 5.5h11v5h-11zM4 2.5h8M4 13.5h8', form: 'M2.5 2.5h11v3h-11zM2.5 7.5h11v3h-11zM2.5 13h5', plus: 'M8 3v10M3 8h10',
     desktop: 'M2 3h12v8H2zM6 13.5h4', tablet: 'M3.5 2h9v12h-9zM7.5 12h1', phone: 'M5 2h6v12H5zM7.5 12h1',
     undo: 'M6 3L3 6l3 3M3 6h6.5a3.5 3.5 0 010 7H7', redo: 'M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 000 7H9', spark: 'M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z',
@@ -483,8 +496,8 @@
       null,
       text ? false : ['Wrap in a box', function () { wrap(el); }],
       ['Hide', function () { setStyle(el, { display: 'none' }); refreshBar('Hidden. Its eye in Layers shows it again.'); }],
-      ['Change with AI', function () { openAi(el); }],
-      ['Edit HTML', function () { openAi(el); }],
+      ['Change with AI', function () { askFor(el); }],
+      ['Edit HTML', function () { editHtml(el); }],
       null,
       ['Delete', function () { del(el); }, '⌫']
     ]);
@@ -498,11 +511,10 @@
   /* The window's toolbar, drawn by the copy in the page. */
   var toolBtns = {}, pageBtn = null;
   function buildTop() {
+    [[undoBtn, 'undo', 'Undo'], [redoBtn, 'redo', 'Redo']].forEach(function (b) { b[0].classList.add('ed-btn--i'); b[0].replaceChildren(ico(b[1]), h('span', { className: 'ed-vh', textContent: b[2] })); });
     function pick(name, icon, label, title, fn) { return toolBtns[name] = itool(icon, label, title, fn); }
     function dev(d, label, title) {
-      return h('button', { type: 'button', className: 'ed-btn ed-btn--i', title: title, 'aria-pressed': String(shell.device === d), on: { click: function () {
-        $$('.ed-devices button', bar).forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
-        this.setAttribute('aria-pressed', 'true');
+      return h('button', { type: 'button', className: 'ed-btn ed-btn--i', title: title, 'data-dev': d, on: { click: function () {
         syncUnits(); shell.setDevice(d);
         setTimeout(function () { zoomer.value = 0; if (panel) openDesign(); if (d === 'phone' && !TEXT_ONLY) refreshBar('Phone view: style changes made here apply to phones only.'); }, 60);
       } } }, [ico(d), h('span', { className: 'ed-vh', textContent: label })]);
@@ -517,13 +529,17 @@
         NEW_PAGES ? ['New page', newPage] : false,
         null,
         ['Guide', openGuide],
-        ['Hide or show the panels', function () { shell.root.classList.toggle('ed-focus'); }, '\\'],
+        ['AI settings', function () { openAiSettings(); }],
+        agentBtn.hidden ? false : ['Agent: ask Claude Code', function () { openAgent(); }],
+        shell.narrow() ? false : ['Hide or show the panels', function () { shell.root.classList.toggle('ed-focus'); }, '\\'],
         null,
         ['Discard all unsaved edits', discard],
         ['Sign out', signOut]
       ]);
     });
     menuBtn.classList.add('ed-keep');
+    var aiBtn = itool('spark', 'AI', 'Change the selected block with AI, or add a new section', function () { askFor(pinned); });
+    aiBtn.classList.add('ed-ai-btn');
     pageBtn = h('button', { type: 'button', className: 'ed-btn ed-pagename ed-keep', title: 'Pages', on: { click: function () { leftTab('pages'); } } }, [h('strong', { textContent: pageLabel(PAGE) })]);
     bar = h('div', { className: 'ed-bar ed-bar--top' }, [
       h('span', { className: 'ed-group ed-start' }, [menuBtn, pageBtn, status]),
@@ -540,10 +556,24 @@
         dev('desktop', 'Desktop', 'Desktop'), dev('tablet', 'Tablet', 'Tablet, 820 px'), dev('phone', 'Phone', 'Phone, 390 px. Style changes made here apply to phones only')]),
       zoomer,
       h('span', { className: 'ed-group ed-end' }, [undoBtn, redoBtn,
-        itool('spark', 'AI', 'Write, redesign or build with AI', function () { openAi(); }), agentBtn, editBtn, saveBtn])
+        aiBtn, agentBtn, editBtn, saveBtn])
     ]);
     shell.top.replaceChildren(bar);
-    shell.onLayout = function () { drawFrame(); if (current && !itemBar.hidden) showItemBar(current); };
+    function sheetBtn(name, icon, label, fn) {
+      return h('button', { type: 'button', 'data-nav': name, on: { click: function () { if (this.getAttribute('aria-pressed') === 'true') shell.sheet(''); else fn(); } } }, [ico(icon), h('span', { textContent: label })]);
+    }
+    shell.nav.replaceChildren.apply(shell.nav, [['pages', 'page', 'Pages'], ['layers', 'list', 'Layers'], ['add', 'plus', 'Add']].filter(function (n) { return !(TEXT_ONLY && n[0] === 'add'); })
+      .map(function (n) { return sheetBtn(n[0], n[1], n[2], function () { leftTab(n[0]); }); })
+      .concat(sheetBtn('edit', 'sliders', 'Edit', function () { openDesign(); shell.sheet('right'); }), h('button', { type: 'button', on: { click: function () { askFor(pinned); } } }, [ico('spark'), h('span', { textContent: 'Ask AI' })])));
+    shell.onSheet = function () {
+      var open = shell.root.getAttribute('data-sheet'), on = open === 'left' ? shell.tab : open === 'right' ? 'edit' : '';
+      $$('[data-nav]', shell.nav).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-nav') === on)); });
+      if (open && pinned) setTimeout(function () { if (pinned) bring(pinned); }, 80);      // still in view beside or above the panel
+    };
+    shell.onLayout = function () {
+      $$('[data-dev]', bar).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-dev') === shell.device)); });
+      drawFrame(); if (current && !itemBar.hidden) showItemBar(current);
+    };
     shell.clear = function () { syncUnits(); unselect(); };
     window.edKey = function (e) { onKey(e, true); };
     addEventListener('wheel', shell.wheel, { passive: false });
@@ -558,7 +588,7 @@
   /* Left: pages, layers, blocks */
   function leftTab(name) {
     if (!shell) return;
-    if (name) { shell.tab = name; shell.root.classList.remove('ed-focus'); }
+    if (name) { shell.tab = name; shell.root.classList.remove('ed-focus'); shell.sheet('left'); }
     if (TEXT_ONLY && shell.tab === 'add') shell.tab = 'layers';
     var was = $('.ed-side__body', shell.left), top = !name && was ? was.scrollTop : 0;
     var tabs = [['pages', 'Pages'], ['layers', 'Layers'], ['add', 'Add']].filter(function (t) { return !(TEXT_ONLY && t[0] === 'add'); });
@@ -642,6 +672,7 @@
     if (TEXT_ONLY || !src) return;
     if (!at) return alert('This page has no place for a new section.');
     var items = LIBRARY.filter(function (b) { return /^\s*<section/i.test(b[2]) && (!only || b[0] === only); });
+    if (!only && at.ref.hasAttribute('data-e-canvas') && !at.ref.children.length) items = STARTERS.map(function (k) { return ['', 'Whole page: ' + k.name, aiSanitize(k.html, 'section')]; }).concat(items);
     var d = modal(only === 'Forms' ? 'Add a form' : 'Add a section', [
       h('p', { className: 'ed-note', textContent: only === 'Forms' ? 'Pick one to start from. Every field, label and button can be changed after.' : 'Pick one to start from. Everything in it can be changed, moved or removed after.' }),
       h('div', { className: 'ed-picks' }, items.map(function (b) {
@@ -649,7 +680,7 @@
           d.close();
           try { var el = insertAt(at.ref, b[2], at.how); select(el, true); el.scrollIntoView({ block: 'center' }); refreshBar('Added. Click any part of it to change it.'); } catch (e) { alert(e.message); }
         } } }, [thumb(b[2]), h('strong', { textContent: b[1] })]);
-      }).concat(h('button', { type: 'button', className: 'ed-pick', on: { click: function () { d.close(); openAi(at.ref, at.how === 'in' ? 'in' : 'after'); } } },
+      }).concat(h('button', { type: 'button', className: 'ed-pick', on: { click: function () { d.close(); askFor(null, at); } } },
         [h('span', { className: 'ed-thumb ed-thumb--ai' }, [ico('spark')]), h('strong', { textContent: 'Describe it to AI' })])))
     ]);
     d.classList.add('ed-modal--wide');
@@ -771,7 +802,7 @@
     } });
   }
   function buildBar() {
-    agentBtn = tool('Agent', 'Ask Claude Code to change the site: pages, layout, code, translations', openAgent);
+    agentBtn = tool('Agent', 'Ask Claude Code to change the site: pages, layout, code, translations', function () { openAgent(); });
     agentBtn.hidden = true;                // shown once the server says this is the owner
     status = h('span', { className: 'ed-status', role: 'status' });
     saveBtn = tool('Save', 'Save all pending edits (every page) and publish', save);
@@ -801,7 +832,7 @@
         tool('Page', 'Page title, description and all images on this page', openPagePanel),
         Object.keys(DATA_FILES).length ? tool('Site data', 'Lists and settings the site renders from its data file', openDataPanel) : null,
         tool('Guide', 'What you can change on this page, and how', openGuide),
-        tool('AI', 'Write, rewrite, redesign or build with AI: pick any spot on the page', function () { openAi(); }),
+        tool('AI', 'Change the selected block with AI, or add a new section', function () { askFor(pinned); }),
         agentBtn,
         NEW_PAGES ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
       ]),
@@ -835,13 +866,14 @@
   }
   function lock(msg) {
     setEditing(false);
-    if (aiPanel) { aiPanel.remove(); aiPanel = null; }
+    dropTrial();
     $$('.ed-btn, .ed-select', bar).forEach(function (b) { if (!/Sign out|Reload/.test(b.textContent) && !b.classList.contains('ed-keep')) b.disabled = true; });
     status.textContent = msg;
     if (!shell) return;
     shell.root.classList.remove('ed-wait', 'ed-previewing');
     leftTab('pages');
     shell.right.replaceChildren(h('div', { className: 'ed-side__body' }, [h('p', { textContent: msg })]));
+    shell.sheet('right');
     shell.layout();
   }
   function go(url) {
@@ -853,6 +885,7 @@
   /* ------------------------------------------------------------- editing */
   function setEditing(on) {
     syncUnits();
+    if (!on) dropTrial();
     editing = on && !!src;
     document.documentElement.classList.toggle('ed-on', editing);
     // Collapsed sections open while editing (their titles are editable text, so a click can't toggle them).
@@ -924,7 +957,7 @@
   }
   function onKey(e, fromPanel) {
     if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); return save(); }
-    if (e.key === 'Escape' && picking) { stopPicking(); return; }
+    if (trial && trial.revert && /^(Escape|Enter|Delete|Backspace)$/.test(e.key) && !e.target.closest('button, input, textarea, select')) { e.preventDefault(); if (e.key === 'Escape') dropTrial(true); return; }
     var inText = e.target.closest && e.target.closest('[contenteditable], input, textarea, select');
     if (e.key === 'Escape' && armed) { arm(null); return; }
     if ((e.metaKey || e.ctrlKey) && !inText && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
@@ -945,12 +978,7 @@
   // While editing, clicks never follow links, submit forms, open the lightbox or play audio.
   function onClick(e) {
     if (!editing || e.target.closest('[data-ed-ui]')) return;
-    if (picking) {                                      // the AI panel's "Pick on page"
-      e.preventDefault(); e.stopPropagation();
-      var f = picking, el = e.target.closest('[data-e]');
-      stopPicking();
-      return f(el);
-    }
+    if (trial && trial.revert) { e.preventDefault(); e.stopPropagation(); return refreshBar('Keep or discard the AI’s version first.'); }
     if (armed) { e.preventDefault(); e.stopPropagation(); armClick(e); return; }
     var hit = e.target.closest('[data-e]'), again = !!hit && pinned === hit;
     var box = e.target.closest('dialog'), x = e.target.closest('button, a');
@@ -960,7 +988,7 @@
     if (hit && srcEl(keyOf(hit))) select(hit, true); else unselect();
     if (!e.target.closest('dialog') && opensWhat(e.target) && !e.target.closest('.ed-shown')) refreshBar('This opens something. Use “Open” in its menu to edit what’s inside.');
     var cv = e.target.closest('[data-e-canvas]');
-    if (cv === e.target && !cv.children.length) { e.preventDefault(); return shell ? openSections({ ref: cv, how: 'in' }) : openAi(cv, 'in'); }
+    if (cv === e.target && !cv.children.length) { e.preventDefault(); return openSections({ ref: cv, how: 'in' }); }
     var img = e.target.closest('img[data-e]');
     var inUnit = e.target.closest('[contenteditable]');
     if (img && !inUnit && !TEXT_ONLY) { e.preventDefault(); e.stopPropagation(); if (again) openImage(img); else refreshBar('Click the picture again to replace it. Drag its edges to resize it.'); return; }
@@ -1224,7 +1252,7 @@
       linkBtns[1] = itool('go', 'Open link', 'Open this link (your edits are kept)', function () { go(anchors(current)[0].href); }),
       openBtn,
       imgBtn = tool('Replace', 'Upload another picture, or change its description', function () { openImage(current); }),
-      itool('spark', 'AI', 'Change this with AI', function () { openAi(current); }),
+      itool('spark', 'AI', 'Change this with AI', function () { askFor(current); }),
       itool('trash', 'Delete', 'Remove this (Undo brings it back)', function () { del(current); })
     ]);
     else itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, TEXT_ONLY ? [openBtn, tool('Design', 'Labels and hints of this block', function () { select(current, true); openDesign(); })] : [
@@ -1242,14 +1270,14 @@
       openBtn,
       imgBtn = tool('Replace', 'Upload another picture, or change its description', function () { openImage(current); }),
       tool('Design', 'Size, spacing, colours, layout and details of this block', function () { select(current, true); openDesign(); }),
-      tool('AI', 'Rewrite this block with AI, redesign it, build inside it, or add after it', function () { openAi(current); }),
+      tool('AI', 'Change this with AI', function () { askFor(current); }),
       tool('✕', 'Remove this (Undo, or + → paste, brings it back)', function () { del(current); })
     ]);
     document.body.append(itemBar);
     document.addEventListener('pointerover', function (e) {
       if (!editing || dragging || e.target.closest('[data-ed-ui]')) return;
       if (shell) {                                     // the workspace only outlines what a click would select
-        var over = armed ? null : e.target.closest('[data-e]');
+        var over = armed || (trial && trial.revert) ? null : e.target.closest('[data-e]');
         $$('.ed-hover').forEach(function (n) { n.classList.remove('ed-hover'); });
         if (over && over !== pinned && srcEl(keyOf(over))) over.classList.add('ed-hover');
         return;
@@ -1291,7 +1319,8 @@
     var z = shell ? 1 / shell.z : 1, tall = itemBar.offsetHeight * z, wide = itemBar.offsetWidth * z;
     var low = innerHeight - (bar && !shell ? bar.offsetHeight : 0) - tall - 4, gap = shell ? -8 * z : 2;
     itemBar.style.top = Math.max(4, Math.min(r.top - tall + gap, low)) + 'px';
-    itemBar.style.left = Math.max(4, Math.min(r.right, innerWidth - 8) - wide) + 'px';
+    var side = !shell && innerWidth > 700 && $('.ed-drawer'), edge = side ? side.getBoundingClientRect().left : innerWidth;   // beside an open panel, not under it
+    itemBar.style.left = Math.max(4, Math.min(r.right, edge - 8) - wide) + 'px';
     itemBar.style.visibility = r.top + r.height < 0 || r.top > innerHeight ? 'hidden' : '';
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
     it.classList.add('ed-current');
@@ -1445,13 +1474,13 @@
   }
 
   /* --------------------------------------------------------- panels / modal */
-  function modal(title, body, onOk) {
+  function modal(title, body, onOk, okLabel) {
     var d = h('dialog', { className: 'ed-modal', 'data-ed-ui': '' }, [
       h('h2', { textContent: title }),
       h('div', { className: 'ed-modal__body' }, body),
       h('p', { className: 'ed-modal__actions' }, [
         h('button', { type: 'button', className: 'ed-btn', textContent: onOk ? 'Cancel' : 'Close', on: { click: function () { d.close(); } } }),
-        onOk && h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Apply', on: { click: async function () {
+        onOk && h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: okLabel || 'Apply', on: { click: async function () {
           this.disabled = true;
           try { await onOk(); d.close(); } catch (e) { alert(e.message); this.disabled = false; }
         } } })
@@ -1474,49 +1503,53 @@
     (shell ? shell.root : document.body).append(d);
     return d;
   }
+  // The Guide: what you want to do, how, and a button that takes you there.
+  function guideParts() {
+    var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+    function left(t) { return function () { if (shell) leftTab(t); else if (t === 'add') openLibrary(); else openLayers(); }; }
+    var words = ['Words and pictures', ['Click any text and type. Shift+Enter starts a new line.', 'Select words for bold, italic, a link, or their own colour and size.', 'Click a picture to select it, and again to replace it or describe it.']];
+    var saving = ['Save, undo, preview', ['Your changes wait in this browser until you press Save, even if you change page or reload. The number on Save shows how many.', 'Save publishes all of them, on every page. The site updates in a minute or two.', 'Undo steps back through unsaved changes. Preview lets you use the site as a visitor.']];
+    if (TEXT_ONLY) return [['This is a translated page', ['Click any text to change its words.', 'The layout, pictures and sections follow the original page. Change them there.', 'Need another wording? Select a text and ask AI.']], saving];
+    return [
+      words,
+      ['Add something', ['“Add” has text, buttons, cards, videos and whole sections. Click one, or drag it onto the page.', 'Point between two sections and press “+ Add section”.', 'An empty box or section can be filled by dropping things in, or by AI.'],
+        [['Open Add', left('add')], ['Add a section', function () { openSections(sectionSpot()); }], FORMS && ['Add a form', function () { openSections(sectionSpot(), 'Forms'); }]]],
+      ['Move and arrange', ['Drag ⠿ to move a block. The blue line shows where it will land.', 'Drag its edges to resize it. Esc selects the block around it.', '“Layers” lists everything, also what is hidden or inside a pop-up. Drag to reorder, double-click to rename, use the eye to hide.', 'To place something anywhere, open Position and choose “Moves freely”.'],
+        [['Open Layers', left('layers')]]],
+      ['Change how it looks', ['Select a block: its size, spacing, colours and layout are in the panel.', 'In the phone view, style changes apply to phones only.']],
+      ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent. It works on a draft, and nothing is live until you publish it.' : ''],
+        [['Ask AI', function () { askFor(pinned); }], ['AI settings', function () { openAiSettings(); }], agentBtn && !agentBtn.hidden && ['Open Agent', function () { openAgent(); }]]],
+      ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
+        [NEW_PAGES && ['New page', newPage], ['Page settings', openPagePanel], Object.keys(DATA_FILES).length && ['Site data', function () { openDataPanel(); }]]],
+      saving,
+      ['Keyboard', [K + 'Z undo, ' + K + 'S save, ' + K + 'D duplicate, ' + K + 'C and ' + K + 'V copy and paste a block, also to another page.', 'Delete removes the selected block. Alt with ↑ or ↓ moves it.', shell ? 'V select, T text, I picture, B box, S section' + (FORMS ? ', F form' : '') + ', A all blocks.' : '']]
+    ];
+  }
+  function guideTips() {
+    return (GUIDE[PAGE] || []).map(function (t) {
+      var target = t[1] && $(t[1]);
+      return h('li', {}, [h('span', { textContent: t[0] }), target && tool('Show me', 'Scroll to it', function () { showMe(target); })]);
+    });
+  }
   function openGuide() {
-    var tips = GUIDE[PAGE] || [];
-    drawer('Guide · ' + PAGE.replace('.html', ''), [
-      h('h3', { textContent: 'On this page' }),
-      tips.length ? h('ul', { className: 'ed-guide' }, tips.map(function (t) {
-        var target = t[1] && $(t[1]);
-        return h('li', {}, [h('span', { textContent: t[0] }), target && tool('Show me', 'Scroll to it', function () { showMe(target); })]);
-      })) : h('p', { className: 'ed-note', textContent: 'Nothing special here: see below.' }),
-      h('h3', { textContent: 'Everywhere' }),
-      h('ul', { className: 'ed-guide' }, [
-        'Click any text on the page and type. Shift+Enter makes a line break.',
-        'Click a block to select it. Drag ⠿ to move it, drag its edges to resize it, and open Design for spacing, colours, columns and more. Esc selects the block around it; Delete removes it; Ctrl/⌘+D duplicates it.',
-        '“+ Add” has ready-made blocks: click one, or drag it to where it should go. “Layers” lists everything on the page, including pop-ups and menus.',
-        '“Phone” and “Tablet” show the page at that size, and you can edit it there. Styles set in the phone view apply to phones only.',
-        'Select words, then B / I / Link / Style in the bar. Style sets colour, size and font. Pasted text arrives plain.',
-        'Whole sections have a menu too (hover the space around the text): copy a section, move it, remove it, or paste it on another page.',
-        'YouTube videos have a “Change video” button: paste a new link. To add one, ⧉ duplicates the block around a video, then change its link.',
-        'Audio players have a “Change audio” button: upload, replace or remove the file.',
-        'Hover a card, list entry or section for its menu; click into text for that block’s menu, and ⤴ for the block around it. + adds after it (a new paragraph, heading or button, a copy, or anything you copied or removed), ⧉ duplicates, Copy copies it to paste elsewhere (other pages too), ↑ ↓ move, 🔗 edits its link, ↗ follows the link, 🎨 styles it, ✕ removes it.',
-        'Undo / Redo step back and forward through your unsaved edits. Removed something? Undo, or + → paste it back.',
-        'Click a drop-down list (e.g. on Contact) to change its choices.',
-        'Click a picture to replace it or change its description. “Page” lists every image, including ones you can’t click.',
-        'The header, menu and footer are shared: editing them here changes every page.',
-        'Lists the site draws from its data file are edited under “Site data”. Buttons on the page take you straight there, and their items have handles to move, edit or remove them.',
-        'Edits are kept in this browser until you Save, even in Preview, on other pages, or after a reload. The counter shows how many are waiting. Save publishes all of them; every save is kept in the history.',
-        'Use Preview to click around the site normally, then Edit to continue.'
-      ].map(function (t) { return h('li', { textContent: t }); })),
-      h('p', { className: 'ed-note', textContent: 'This guide opens by itself the first time you edit each page. The Guide button brings it back.' })
-    ]);
+    var tips = guideTips();
+    var d = drawer('Guide', (tips.length ? [h('h3', { textContent: 'On this page' }), h('ul', { className: 'ed-guide' }, tips)] : []).concat(guideParts().map(function (g, i) {
+      return h('details', { className: 'ed-group-d', open: i < 2 }, [h('summary', { textContent: g[0] }), h('ul', { className: 'ed-guide' }, g[1].filter(Boolean).map(function (t) { return h('li', { textContent: t }); })),
+        g[2] && h('p', { className: 'ed-ai-run' }, g[2].filter(Boolean).map(function (b) { return tool(b[0], b[0], function () { d.remove(); b[1](); }); }))]);
+    })));
+  }
+  function welcome() {                                  // once per browser, above the page's own settings
+    try { if (TEXT_ONLY || localStorage.getItem('ed-welcome')) return null; } catch (e) { return null; }
+    function done() { try { localStorage.setItem('ed-welcome', '1'); } catch (e) { /* storage off */ } box.remove(); }
+    var box = h('div', { className: 'ed-askai ed-welcome' }, [h('strong', { textContent: 'New here?' }), h('ol', {}, ['Click anything on the page to change it.', 'Use Add for new blocks, sections and forms.', 'Press Save when you like it. Until then, only you see it.'].map(function (t) { return h('li', { textContent: t }); })),
+      h('p', { className: 'ed-ai-run' }, [tool('Open the guide', 'How everything works', function () { done(); openGuide(); }), tool('Got it', 'Do not show this again', done)])]);
+    return box;
   }
   function showMe(el) {
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.remove('ed-flash'); void el.offsetWidth; el.classList.add('ed-flash');
     setTimeout(function () { el.classList.remove('ed-flash'); }, 2600);
   }
-  function guideOnce() {
-    try {
-      if (localStorage.getItem('ed-guide:' + PAGE)) return;
-      localStorage.setItem('ed-guide:' + PAGE, '1');
-    } catch (e) { return; }
-    openGuide();
-  }
-
   function openPagePanel() { if (src) drawer('This page · ' + PAGE, pageFields()); }
   function pageFields() {
     function meta(sel) { return src.querySelector(sel); }
@@ -1956,7 +1989,7 @@
     addEventListener('submit', function (e) { if (editing) e.preventDefault(); }, true);
     addEventListener('pagehide', syncUnits);
 
-    api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; if (agentJob().run) agentPoll(); } }, function () {});
+    api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; $$('.ed-ask-agent', UI).forEach(function (n) { n.hidden = false; }); if (agentJob().run) agentPoll(); } }, function () {});
     refreshBar('Loading…');
     var f;
     try {
@@ -1986,7 +2019,7 @@
     setEditing(true);
     if (shell) { shell.root.classList.remove('ed-wait'); openDesign(); leftTab(); shell.layout(); }
     backToPlace();
-    if (!shell) guideOnce();
+    if (shell && shell.narrow() && $('.ed-welcome', UI)) shell.sheet('right');
   }
 
   /* --------------------------------------------------------------- agent */
@@ -2012,7 +2045,9 @@
     if (agentView && agentView.isConnected) agentShow(r);
     if (going) agentTimer = setTimeout(agentPoll, 5000);
   }
-  async function openAgent() {
+  var agentText = '';
+  async function openAgent(text) {
+    agentText = typeof text === 'string' ? text : '';
     var body = h('div', { className: 'ed-agent' });
     agentView = body;
     drawer('Agent · Claude Code', [body]);
@@ -2023,7 +2058,7 @@
     if (agentJob().id) agentPoll(); else agentShow({ state: 'none' });
   }
   function agentShow(r) {
-    var j = agentJob(), body = agentView, typed = ($('textarea', body) || {}).value;
+    var j = agentJob(), body = agentView, typed = ($('textarea', body) || { value: agentText }).value;
     var key = JSON.stringify(r);
     if (body.edKey === key) return;                      // nothing new: keep the cursor where it is
     body.edKey = key;
@@ -2100,6 +2135,8 @@
 
   function select(el, keepScroll) {
     if (!el || !srcEl(keyOf(el))) return;
+    if (trial && trial.revert) dropTrial();
+    askAt = null;
     pinned = held = el;
     showItemBar(el);
     if (!keepScroll) bring(el);
@@ -2117,6 +2154,7 @@
     else el.scrollIntoView({ block: r.height > innerHeight - 160 ? 'start' : 'center' });
   }
   function unselect() {
+    if (trial && trial.revert) dropTrial();
     pinned = held = null; current = null;
     itemBar.hidden = true;
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
@@ -2126,7 +2164,7 @@
   }
   function drawFrame() {
     if (!frameEl) return;
-    var ok = editing && !TEXT_ONLY && pinned && pinned.isConnected;
+    var ok = editing && !TEXT_ONLY && pinned && pinned.isConnected && !(trial && trial.revert);
     var r = ok && rectOf(pinned);
     frameEl.hidden = !ok || !r.width;
     if (frameEl.hidden) return;
@@ -2148,7 +2186,7 @@
 
   /* Styles: on the element (every screen), or in one <style data-ed-css> in the page's head (phones). */
   var PHONE = '@media (max-width:700px){';
-  function phoneMode() { return phoneOnly == null ? innerWidth <= 700 : phoneOnly; }
+  function phoneMode() { return phoneOnly == null ? innerWidth <= 700 && !(shell && shell.auto) : phoneOnly; }   // editing on a phone changes every screen, until told otherwise
   function cleanCss(v) { return String(v == null ? '' : v).replace(/[{}<>;]/g, '').trim(); }
   function phoneRules(d) {
     var st = d.querySelector('style[data-ed-css]'), out = {};
@@ -2524,9 +2562,10 @@
   function lastBlock() {
     var main = $('main') || document.body;
     var all = Array.prototype.filter.call(main.children, function (n) { return n.hasAttribute('data-e') && srcEl(keyOf(n)); });
-    return all[all.length - 1] || aiDefaultTarget();
+    return all[all.length - 1] || $('[data-e-canvas]') || (main.hasAttribute('data-e') && srcEl(keyOf(main)) ? main : null);
   }
   function addBlock(html, section) {
+    if (shell) setTimeout(function () { shell.sheet(''); }, 120);      // after the tap is over, or it would land on the page below
     var t = pinned && pinned.isConnected ? pinned : null;
     if (t && section) for (var n = t; n && n !== document.body; n = n.parentElement) if (n.hasAttribute('data-e') && n.parentElement.tagName === 'MAIN') t = n;
     while (t && !fits({ html: html }, t, 'after')) t = t.parentElement && t.parentElement.closest('[data-e]');
@@ -2587,11 +2626,11 @@
   /* Design panel */
   var RANGES = { 'font-size': [10, 96], 'gap': [0, 120], 'border-radius': [0, 80], 'padding': [0, 200], 'margin': [0, 200], 'width': [5, 100], 'max-width': [200, 1600], 'min-height': [0, 1000] };
   function openDesign() {
-    var el = pinned || current;
+    var el = pinned;                                      // never what the mouse happens to be over
     if (panel && $('.ed-drawer__body', panel)) var top = $('.ed-drawer__body', panel).scrollTop;
     if (panel && !shell) { panel.remove(); panel = null; }
     if (!el || !el.isConnected || !srcEl(keyOf(el))) {
-      panel = side(shell ? nothingSelected() : [h('p', { className: 'ed-note', textContent: 'Click anything on the page to select it.' })]);
+      panel = side(shell ? nothingSelected() : [askBox(null), h('p', { className: 'ed-note', textContent: 'Or click anything on the page to select it.' })]);
       return tie();
     }
     if (pinned !== el) { pinned = held = el; showItemBar(el); drawFrame(); }
@@ -2652,22 +2691,6 @@
       var own = styleOf(el, prop);
       return field(label, h('select', { className: 'ed-select', 'data-prop': prop, on: { change: function () { put(prop, this.value); } } }, opts.map(function (o) { return h('option', { value: o[1], textContent: o[0], selected: o[1] === own }); })));
     }
-    // Ask AI, about this selection: fill it, change only this, or change everything in it.
-    function askAi() {
-      var spot = $('[data-e-box]', el), all = words ? [['edit', 'Its words'], ['style', 'Its look']] : kind === 'm' ? [['style', 'Its look']]
-        : empty ? [['in', 'Fill it']] : [['style', 'Only this'], ['replace', 'Everything inside'], ['edit', 'Only the words'], ['in', 'Add inside']];
-      if (TEXT_ONLY) all = [['edit', 'Its words']];
-      var mode = aiMode && all.some(function (a) { return a[0] === aiMode; }) ? aiMode : empty ? 'in' : words ? 'edit' : kind === 'm' ? 'style' : 'replace';
-      var seg = h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'What AI may change' }, all.map(function (a) {
-        return h('button', { type: 'button', textContent: a[1], 'aria-pressed': String(a[0] === mode), on: { click: function () { mode = aiMode = a[0]; $$('button', seg).forEach(function (b) { b.setAttribute('aria-pressed', 'false'); }); this.setAttribute('aria-pressed', 'true'); hint(); } } });
-      }));
-      var ask = h('textarea', { rows: 2, 'aria-label': 'Ask AI', on: { keydown: function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } } } });
-      function hint() { ask.placeholder = { edit: 'e.g. shorter and friendlier', style: 'e.g. dark background, more space, rounded', replace: 'e.g. two columns, photo on the left', in: 'What should go here? e.g. three price cards' }[mode]; }
-      function run() { openAi(mode === 'in' && empty && spot ? spot : el, mode, ask.value.trim() || (mode === 'edit' ? 'Improve the words, keeping the same meaning.' : '')); }
-      hint();
-      return h('div', { className: 'ed-askai' }, [h('strong', {}, [ico('spark'), empty ? 'Fill this with AI' : 'Change with AI']), all.length > 1 ? seg : null, ask,
-        h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: empty ? 'Fill' : 'Go', on: { click: run } })]);
-    }
     // The site's own colours first, so a page keeps its palette (and its dark theme).
     function colour(label, prop) {
       var own = styleOf(el, prop);
@@ -2691,11 +2714,12 @@
       kind === 'm' && tool('Replace image', 'Upload another picture, or change its description', function () { openImage(el); }),
       tool('Background image', 'Put a picture behind this block', function () { pickBackground(el); }),
       /url\(/.test(srcEl(keyOf(el)).style.backgroundImage) && tool('Remove background', 'Take the picture away', function () { setStyle(el, { 'background-image': '', 'background-size': '', 'background-position': '' }); openDesign(); }),
-      tool('Edit HTML', 'Change this block’s HTML by hand', function () { openAi(el); })
+      tool('Edit HTML', 'Change this block’s HTML by hand', function () { editHtml(el); })
     ].filter(Boolean);
     var fresh = !$('.ed-drawer') && top == null;
     var o = offsetOf(el), fieldEl = !!el.closest('[data-field]');
-    panel = side([bc, shell ? askAi() : null].concat(formPanel(el, group)).concat(TEXT_ONLY ? [] : [scope, phoneMode() && h('p', { className: 'ed-note', textContent: 'Style changes below apply to screens up to 700 px wide.' })], [
+    if (trial && trial.revert) { panel = side([bc, askBox(el)]); return tie(); }     // what is on the page is not the real block yet
+    panel = side([bc, askBox(el)].concat(formPanel(el, group)).concat(TEXT_ONLY ? [] : [scope, phoneMode() && h('p', { className: 'ed-note', textContent: 'Style changes below apply to screens up to 700 px wide.' })], [
       details.length && !fieldEl && group('Details', true, details)
     ], TEXT_ONLY ? [] : [
       group('Text', kind === 't', [slide('Size', 'font-size'),
@@ -2742,19 +2766,16 @@
     if (top) $('.ed-drawer__body', panel).scrollTop = top;
     function tie() { panel.classList.add('ed-design'); }
     function side(nodes) {
-      if (!shell) return drawer('Design', nodes);
+      if (!shell) return drawer('Edit', nodes);
       shell.right.replaceChildren(h('div', { className: 'ed-drawer__body' }, nodes.filter(Boolean)));
       return shell.right;
     }
   }
-  var aiMode = null;
   function nothingSelected() {
-    var tips = (GUIDE[PAGE] || []).map(function (t) {
-      var target = t[1] && $(t[1]);
-      return h('li', {}, [h('span', { textContent: t[0] }), target && tool('Show me', 'Scroll to it', function () { showMe(target); })]);
-    });
-    return [h('h2', { textContent: pageLabel(PAGE) }), h('p', { className: 'ed-note', textContent: TEXT_ONLY ? 'A translated page: click any text to change its words. The layout follows the original page.' : 'Click anything on the page to change it. Nothing is published until you Save.' }),
+    var tips = guideTips();
+    return [welcome(), h('h2', { textContent: pageLabel(PAGE) }), h('p', { className: 'ed-note', textContent: TEXT_ONLY ? 'A translated page: click any text to change its words. The layout follows the original page.' : 'Click anything on the page to change it. Nothing is published until you Save.' }),
       TEXT_ONLY ? null : h('p', { className: 'ed-ai-run' }, [tool('+ Section', 'Add a new section', function () { openSections(sectionSpot()); }), FORMS && tool('+ Form', 'Add a new form', function () { openSections(sectionSpot(), 'Forms'); }), NEW_PAGES && tool('+ Page', 'Make a new page', newPage)]),
+      TEXT_ONLY ? null : askBox(null),
       tips.length ? h('h3', { textContent: 'Good to know' }) : null, tips.length ? h('ul', { className: 'ed-guide' }, tips) : null].concat(pageFields());
   }
   var colourNames = null;
@@ -2840,7 +2861,7 @@
   // Keys pasted here go only to the chosen provider and are stored encrypted (see aiVault). Every result passes through
   // aiSanitize and is committed as an ordinary op, so AI edits undo, draft and save like typed
   // changes.
-  var aiCtx = null, aiModelCache = {}, aiPanel = null, aiPos = null, picking = null;
+  var aiCtx = null, aiModelCache = {};
 
   // AI providers the editor can talk to.
   // Each keeps its own key and model, so switching back and forth loses nothing.
@@ -3102,17 +3123,6 @@
   }
 
   // Where the AI works when opened from the bar: an empty canvas, else the last editable block.
-  function aiAnchor() {
-    if (!src) return null;
-    var all = $$('[data-e]', src.body).filter(function (n) { var k = keyOf(n) || ''; return !/^g/.test(k) && !compOf(k); });
-    return all[all.length - 1] || null;
-  }
-  function aiDefaultTarget() {
-    if (pinned && pinned.isConnected) return pinned;      // the selected block
-    var c = $('[data-e-canvas]'), a = aiAnchor();
-    if (c && !c.children.length) return c;
-    return (a && liveEl(keyOf(a))) || c;
-  }
   function describe(el) {
     var cls = String(el.getAttribute('class') || '').split(/\s+/).filter(function (c) { return c && !/^ed-/.test(c); })[0];
     var text = el.textContent.replace(/\s+/g, ' ').trim();
@@ -3127,18 +3137,185 @@
     }
     return out.join(' > ') || 'body';
   }
-  function stopPicking() { picking = null; document.documentElement.classList.remove('ed-picking'); }
+  // Asking AI always works the same way: the box in the panel names what it is about (the selected block,
+  // or a new section when nothing is selected) and how much may change. The answer is tried on the page
+  // itself; Keep makes it one ordinary, undoable edit, Discard puts the page back.
+  var AI_MODES = { style: 'Only this', replace: 'Everything inside', edit: 'Only the words', 'in': 'Add inside', after: 'Add below' };
+  var AI_HINTS = { edit: 'e.g. shorter and friendlier', style: 'e.g. dark background, more space, rounded', replace: 'e.g. two columns, photo on the left', 'in': 'What should go here? e.g. three price cards', after: 'What should it be? e.g. a section with three price cards' };
+  var AI_QUICK = {
+    edit: [['Shorter', 'Make it noticeably shorter, keeping the key point.'], ['Clearer', 'Make it clearer and easier to read, same meaning.'], ['Friendlier', 'Make it warmer and friendlier, same meaning.']].concat(AI_HOOKS.actions || []),
+    style: [['More space', 'Give it more breathing room.'], ['Dark', 'Give it a dark background with readable text.'], ['Rounded', 'Give it a soft background and rounded corners.']],
+    replace: [['Two columns', 'Lay it out in two columns that stack on a phone.'], ['Simpler', 'Make it simpler and calmer: fewer words and parts.']],
+    'in': [['Three cards', 'Three cards, each with a short title and one line.'], ['Questions', 'Four common questions with short answers.'], ['Call to action', 'A short headline, one line and a button.']]
+  };
+  AI_QUICK.after = AI_QUICK['in'];
+  var trial = null, askAt = null, askMode = null;        // trial: { el, mode, text, busy, msg, html, revert }
+  function dropTrial(redraw) {
+    var t = trial;
+    trial = null;
+    if (t && t.revert) t.revert();
+    if (redraw) { if (pinned) select(pinned, true); else openDesign(); }
+  }
+  function askFor(el, at) {                             // open the box, ready to type
+    if (!src) return;
+    if (el) select(el, true); else if (at) unselect();
+    askAt = at || null;
+    openDesign();
+    if (shell) { shell.root.classList.remove('ed-focus'); shell.sheet('right'); }
+    var box = $('.ed-askai textarea', panel);
+    if (box) { box.scrollIntoView({ block: 'nearest' }); box.focus({ preventScroll: true }); }
+  }
+  function aiConnected(pid) { return serverKey(pid) || !!aiMemKeys[pid] || !!aiSettings().sealed[pid]; }
+  function askBox(el) {
+    var t = trial, pid = aiSettings().provider, connected = aiConnected(pid), spot = el || (askAt || sectionSpot() || {}).ref;
+    if (!spot) return null;
+    function box(title, kids) { return h('div', { className: 'ed-askai' }, [h('strong', {}, [ico('spark'), title])].concat(kids)); }
+    if (t && t.busy) return box('Working on it…', [h('p', { className: 'ed-ask-said', role: 'status', textContent: '“' + t.text + '”' }), tool('Stop', 'Forget this request', function () { dropTrial(true); })]);
+    if (t && t.revert) return box('Here is AI’s version', [
+      h('p', { className: 'ed-ask-said', role: 'status', textContent: 'It’s on the page now, but not kept yet.' }),
+      h('p', { className: 'ed-ai-run' }, [h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Keep', on: { click: keepTrial } }),
+        tool('Try again', 'Ask for another version', function () { askAi(t.el, t.mode, t.text); }), tool('Discard', 'Put the page back (Esc)', function () { dropTrial(true); })]),
+      h('button', { type: 'button', className: 'ed-textlink', textContent: t.mode === 'style' ? 'Edit its CSS first' : 'Edit its HTML first', on: { click: function () { editTrial(); } } })]);
+    var kind = kindOf(keyOf(spot)), empty = kind === 'i' && !spot.textContent.trim() && !$('img, input, iframe, video', spot);
+    var modes = !el ? [askAt ? askAt.how === 'in' ? 'in' : 'after' : (sectionSpot() || {}).how === 'in' ? 'in' : 'after'] : TEXT_ONLY ? ['edit'] : empty ? ['in'] : kind === 't' ? ['edit', 'style'] : kind === 'm' ? ['style'] : ['style', 'replace', 'edit', 'in', 'after'];
+    var mode = modes.indexOf(askMode) >= 0 ? askMode : modes.indexOf('replace') >= 0 ? 'replace' : modes[0];
+    if (t && t.mode && modes.indexOf(t.mode) >= 0) mode = t.mode;
+    var seg = modes.length < 2 ? null : h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'What AI may change' }, modes.map(function (m) {
+      return h('button', { type: 'button', 'data-m': m, textContent: kind === 't' ? { edit: 'Its words', style: 'Its look' }[m] : AI_MODES[m], on: { click: function () { mode = askMode = m; draw(); } } });
+    }));
+    var ask = h('textarea', { rows: 2, value: t ? t.text : '', 'aria-label': 'Ask AI', on: { keydown: function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } } } });
+    var chips = h('div', { className: 'ed-chips' });
+    function draw() {
+      ask.placeholder = AI_HINTS[mode];
+      $$('button', seg || h('i')).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-m') === mode)); });
+      chips.replaceChildren.apply(chips, AI_QUICK[mode].map(function (q) { return h('button', { type: 'button', title: q[1], textContent: q[0], on: { click: function () { run(q[1]); } } }); }));
+    }
+    function run(text) {
+      text = typeof text === 'string' ? text : ask.value.trim();
+      if (!text) return ask.focus();
+      var inner = mode === 'in' && el && empty && $('[data-e-box]', el), go = function () { askAi(inner || spot, mode, text); };
+      if (aiConnected(aiSettings().provider)) go(); else openAiSettings(go);
+    }
+    draw();
+    return box(!el ? 'Add a section with AI' : empty ? 'Fill this with AI' : 'Change with AI', [seg, ask, chips,
+      t && t.msg ? h('p', { className: 'ed-ask-err', role: 'alert', textContent: t.msg }) : null,
+      h('div', { className: 'ed-ask-end' }, [h('button', { type: 'button', className: 'ed-textlink', textContent: connected ? AI_PROVIDERS[pid].label : 'Connect an AI', title: 'AI settings', on: { click: function () { openAiSettings(); } } }),
+        h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: !el ? 'Add' : empty ? 'Fill' : 'Go', on: { click: run } })]),
+      h('button', { type: 'button', className: 'ed-textlink ed-ask-agent', hidden: !agentBtn || agentBtn.hidden, textContent: 'A bigger change? Ask Claude Code', on: { click: function () { openAgent(ask.value.trim()); } } })]);
+  }
+  async function askAi(el, mode, text) {
+    syncUnits();
+    dropTrial();
+    var t = trial = { el: el, mode: mode, text: text, busy: true };
+    openDesign();
+    try {
+      var html = await aiWrite(el, mode, text);
+      if (trial !== t) return;                          // stopped, or asked something else meanwhile
+      if (!editing || !el.isConnected) throw new Error('That block is gone. Select another.');
+      t.html = html;
+      t.revert = tryOn(el, mode, html);
+    } catch (e) { t.msg = e.message; }
+    if (trial !== t) return;
+    t.busy = false;
+    itemBar.hidden = !!t.revert || !current;
+    drawFrame();
+    openDesign();
+  }
+  function tryOn(el, mode, html) {                      // show it on the page only; returns what puts the page back
+    var was = el.getAttribute('style'), added = [];
+    if (mode === 'style') el.style.cssText = cssText(cssFrom(html), was);
+    else {
+      if (mode === 'edit') {
+        var copy = el.cloneNode(false);
+        copy.innerHTML = aiSanitize(html, 'clean');
+        copy.removeAttribute('contenteditable');
+        added = [copy];
+      } else added = fragments(document, aiSanitize(html, 'section')).filter(function (n) { return n.nodeType === 1; });
+      added.forEach(function (n) { [n].concat($$('[data-e]', n)).forEach(function (x) { x.removeAttribute('data-e'); }); n.classList.add('ed-try'); });
+      if (mode === 'in') el.append.apply(el, added); else el.after.apply(el, added);
+      if (mode === 'edit' || mode === 'replace') el.classList.add('ed-away');
+    }
+    (added[0] || el).scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return function () {
+      added.forEach(function (n) { n.remove(); });
+      el.classList.remove('ed-away');
+      if (mode === 'style') { if (was == null) el.removeAttribute('style'); else el.setAttribute('style', was); }
+    };
+  }
+  function keepTrial() {
+    var t = trial, k = keyOf(t.el), now = t.el;
+    dropTrial();
+    try {
+      if (!srcEl(k)) throw new Error('That block is gone. Select another.');
+      if (t.mode === 'style') setStyle(t.el, cssFrom(t.html));
+      else if (t.mode === 'edit') commit({ t: 'text', id: 'text:' + k, k: k, html: aiSanitize(t.html, 'clean') });
+      else now = insertAt(t.el, aiSanitize(t.html, 'section'), t.mode) || t.el;
+      aiCtx = null;                                     // the page changed: rebuild what the AI knows
+      if (!now.isConnected) now = liveEl(k);
+      select(now, true);
+      openDesign();
+      refreshBar('Kept. Undo takes it back.');
+    } catch (e) { trial = { el: t.el, mode: t.mode, text: t.text, msg: e.message }; openDesign(); }
+  }
+  function sameParts(el, html) { if (!aiSameKeys(srcEl(keyOf(el)), html)) throw new Error('That changes which parts can be edited. Keep every data-e as it is, or edit the block around it.'); }
+  function codeBox(title, note, value, save, label) {
+    var code = h('textarea', { rows: 14, value: value, spellcheck: false, className: 'ed-code', 'aria-label': title });
+    modal(title, [h('p', { className: 'ed-note', textContent: note }), code], function () { save(code.value); }, label).classList.add('ed-modal--wide');
+  }
+  function editTrial() {
+    var t = trial;
+    codeBox(t.mode === 'style' ? 'Edit the CSS' : 'Edit the HTML', 'Changes show on the page. Then keep or discard them.', t.html, function (v) {
+      if (!v.trim()) throw new Error('It can’t be empty. Close this and press Discard instead.');
+      if (t.mode === 'edit') sameParts(t.el, aiSanitize(v, 'clean'));
+      t.revert(); t.html = v; t.revert = tryOn(t.el, t.mode, v);
+    }, 'Show it');
+  }
+  function editHtml(el) {
+    syncUnits();
+    var k = keyOf(el), words = kindOf(k) === 't', sk = srcEl(k);
+    codeBox('Edit HTML', words ? 'What is inside this text.' : 'The whole block. Undo takes a change back.', words ? sk.innerHTML : sk.outerHTML, function (v) {
+      if (words) { v = aiSanitize(v, 'clean'); sameParts(el, v); commit({ t: 'text', id: 'text:' + k, k: k, html: v }); select(liveEl(k), true); }
+      else { v = aiSanitize(v, 'section'); if (!v.trim()) throw new Error('It can’t be empty. Use Delete to remove the block.'); select(insertAt(el, v, 'replace'), true); }
+    });
+  }
+  function openAiSettings(then) {
+    var body = h('div'), keyIn, modelSel, typed, pid;
+    async function keep() {
+      if (keyIn.isConnected && !serverKey(pid)) await aiSetKey(pid, keyIn.value.trim());
+      var m = typed.value.trim() || modelSel.value;
+      if (m) aiPatch(function (x) { x.models[pid] = m; });
+    }
+    async function draw() {
+      await aiMigrate();
+      pid = aiSettings().provider;
+      var p = AI_PROVIDERS[pid], id = pid, want = aiSettings().models[pid] || p.defaultModel, note = h('p', { className: 'ed-note', role: 'status' });
+      keyIn = h('input', { type: 'password', value: await aiGetKey(pid), placeholder: p.keyHint, autocomplete: 'off', spellcheck: false, on: { change: async function () { await aiSetKey(id, this.value.trim()); delete aiModelCache[id]; models(); } } });
+      modelSel = h('select', { className: 'ed-select', 'data-ai': 'model' }, [h('option', { value: want, textContent: want || 'Picked for you' })]);
+      typed = h('input', { placeholder: 'Or type a model id' });
+      function models() {
+        return aiModels(id).then(function (list) {
+          if (!list.length || id !== pid) return;
+          var pick = want || list[0][0];
+          if (!list.some(function (m) { return m[0] === pick; })) list = list.concat([[pick, pick]]);
+          modelSel.replaceChildren.apply(modelSel, list.map(function (m) { return h('option', { value: m[0], textContent: m[1], selected: m[0] === pick }); }));
+        }).catch(function (e) { note.textContent = 'Could not load the list of models: ' + e.message; });
+      }
+      body.replaceChildren(
+        h('label', { className: 'ed-field' }, [h('span', { textContent: 'AI service' }), h('select', { className: 'ed-select', 'data-ai': 'provider', on: { change: async function () { var next = this.value; await keep(); aiPatch(function (x) { x.provider = next; }); draw(); } } },
+          Object.keys(AI_PROVIDERS).filter(aiHas).map(function (x) { return h('option', { value: x, textContent: AI_PROVIDERS[x].label + (serverKey(x) ? ' (ready to use)' : ''), selected: x === pid }); }))]),
+        serverKey(pid) ? h('p', { className: 'ed-note', textContent: 'Ready to use: this site is already connected to ' + p.label + '.' }) : h('label', { className: 'ed-field' }, [h('span', { textContent: 'Your ' + p.label + ' key' }), keyIn,
+          h('small', { textContent: p.keyHelp + ' Kept encrypted in this browser and sent only to ' + p.label + (relayed(pid) ? ', through this site’s server, which does not keep it.' : '.') })]),
+        h('details', { className: 'ed-group-d' }, [h('summary', { textContent: 'Model' }), h('div', { className: 'ed-field' }, [modelSel, typed, h('small', { textContent: 'Free models have limits. If one stops answering, pick another.' })]), note]));
+      models();
+    }
+    modal('AI settings', [body], async function () {
+      await keep();
+      if (!aiConnected(pid)) throw new Error('Add a key first, or choose a service that is ready to use.');
+      if (then) then(); else if (panel) openDesign();
+    }, then ? 'Connect and go' : 'Done');
+    draw();
+  }
 
-  // The AI panel: one movable window for everything AI. It works on a target — the hovered block,
-  // one picked on the page, or the page's canvas — in one of four ways (AI_MODES), shows the result
-  // as a preview and as HTML that can be edited by hand, and applies it as one undoable edit.
-  var AI_MODES = [
-    ['edit', 'Rewrite its words (keep the layout)'],
-    ['replace', 'Redesign it (layout may change)'],
-    ['in', 'Build new content inside it'],
-    ['after', 'Add a new block after it'],
-    ['style', 'Change only its look (what is inside stays)']
-  ];
   // Starter kits: a whole first draft for an empty canvas, picked as-is or adapted by the AI. Inline
   // styles on the blank page's CSS variables (with fallbacks), so they read well on any site, and
   // t0/i0 keys that Apply renumbers like AI output.
@@ -3160,253 +3337,31 @@
     String(text).split(/;|\n/).forEach(function (l) { var i = l.indexOf(':'), p = l.slice(0, i).trim().toLowerCase(); if (i > 0 && /^[a-z-]+$/.test(p)) o[p] = l.slice(i + 1).trim(); });
     return o;
   }
-  async function openAi(target, mode, ask) {
-    if (!src) return;                                         // still loading, or the page can't be edited
-    syncUnits();
-    stopPicking();
-    if (aiPanel) aiPanel.remove();
-    $$('.ed-ai-on').forEach(function (n) { n.classList.remove('ed-ai-on'); });
+  async function aiWrite(t, m, inst) {                   // the new HTML (or CSS, for a change of look) for one block
     await aiMigrate();
-    var t = target || aiDefaultTarget();
-    var s = aiSettings(), pid = s.provider, p = AI_PROVIDERS[pid];
-    var result = null, running = false;
-    var keyIn = h('input', { type: 'password', value: await aiGetKey(pid), placeholder: p.keyHint, autocomplete: 'off', spellcheck: false,
-      on: { change: async function () { await aiSetKey(pid, this.value.trim()); delete aiModelCache[pid]; loadModels(); } } });
-    var provSel = h('select', { className: 'ed-select', 'data-ai': 'provider', on: { change: async function () {
-      await aiSetKey(pid, keyIn.value.trim());                 // keep what was typed before switching
-      var next = this.value;
-      aiPatch(function (x) { x.provider = next; });
-      openAi(t, modeSel.value);                                // redraw for the chosen provider
-    } } }, Object.keys(AI_PROVIDERS).filter(aiHas).map(function (id) {
-      return h('option', { value: id, textContent: AI_PROVIDERS[id].label, selected: id === pid });
-    }));
-    function setModel(v) { aiPatch(function (x) { x.models[pid] = v; }); }
-    var modelSel = h('select', { className: 'ed-select', 'data-ai': 'model', on: { change: function () { modelCustom.value = ''; setModel(this.value); } } });
-    var modelCustom = h('input', { placeholder: '…or type any model id', on: { change: function () {
-      var v = this.value.trim();
-      if (!v) return;
-      if (!$$('option', modelSel).some(function (o) { return o.value === v; })) modelSel.append(h('option', { value: v, textContent: v }));
-      modelSel.value = v;
-      setModel(v);
-    } } });
-    var want = s.models[pid] || p.defaultModel;
-    modelSel.append(h('option', { value: want, textContent: want || 'Add a key to see the models' }));
-    var note = h('p', { className: 'ed-note', role: 'status' });
-    function loadModels() { return aiModels(pid).then(function (list) {
-      if (!list.length) return;
-      if (!want) { want = list[0][0]; setModel(want); }
-      modelSel.textContent = '';
-      list.forEach(function (m) { modelSel.append(h('option', { value: m[0], textContent: m[1], selected: m[0] === want })); });
-      if (!list.some(function (m) { return m[0] === want; })) modelSel.append(h('option', { value: want, textContent: want, selected: true }));
-    }).catch(function (e) {
-      note.textContent = 'Could not load the model list: ' + e.message + ' A typed model id still works.';
-    }); }
-    loadModels();
-
-    var targetLabel = h('code', { className: 'ed-ai-target' });
-    var modeSel = h('select', { className: 'ed-select', 'data-ai': 'mode', on: { change: function () { clearResult(); syncMode(); } } },
-      AI_MODES.map(function (m) { return h('option', { value: m[0], textContent: m[1] }); }));
-    var quick = h('div', { className: 'ed-choices ed-ai-quick' });
-    [['Rewrite', 'Rewrite the content of this block, keeping the same meaning and structure.'],
-      ['Improve', 'Improve the content of this block: clearer and more engaging, same structure.'],
-      ['Shorter', 'Make the content of this block noticeably shorter, keeping the key point.'],
-      ['Longer', 'Expand the content of this block with a little more detail, same tone.']
-    ].concat(AI_HOOKS.actions || []).forEach(function (a) {
-      quick.append(h('button', { type: 'button', className: 'ed-choice', title: a[1], on: { click: function () { generate(a[1]); } } }, [h('strong', { textContent: a[0] })]));
-    });
-    var kits = h('div', { className: 'ed-field' }, [h('span', { textContent: 'Or start from a kit' }),
-      h('div', { className: 'ed-choices ed-ai-quick' }, STARTERS.map(function (k) {
-        return h('button', { type: 'button', className: 'ed-choice', 'data-kit': k.id, on: { click: function () { useKit(k); } } },
-          [h('strong', { textContent: k.name }), h('small', { textContent: k.about })]);
-      }))]);
-    function useKit(k) {                                      // as is, or adapted when there is an instruction
-      var inst = promptIn.value.trim();
-      if (inst) return generate('Start from this starter kit and adapt it: words, and the layout where asked. Keep its data-e and data-e-list attributes.\nInstruction: ' + inst + '\nStarter kit:\n' + k.html);
-      setResult(k.html);
-      note.textContent = 'Starter loaded. Apply it, edit the HTML, or type an instruction and pick the kit again to have the AI adapt it.';
+    var sk = srcEl(keyOf(t)), s = aiSettings(), pid = s.provider;
+    if (!sk) throw new Error('That block is gone. Select another.');
+    if (m === 'replace' && ($('form, iframe, script', sk) || sk.matches('form, iframe'))) throw new Error('This holds a form or a player, which AI can’t rebuild. Select a part of it, or choose “Only this”.');
+    if (!s.models[pid] && !AI_PROVIDERS[pid].defaultModel) {
+      var first = (await aiModels(pid))[0];
+      if (first) aiPatch(function (x) { x.models[pid] = first[0]; });
     }
-    var promptIn = h('textarea', { rows: 3, 'data-ai': 'prompt', on: { keydown: function (e) {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); generate(); }
-    } } });
-    if (ask) promptIn.value = ask;
-    var preview = h('div', { className: 'ed-ai-render', hidden: true });
-    var htmlIn = h('textarea', { rows: 7, 'data-ai': 'html', spellcheck: false, placeholder: 'The HTML that Apply puts on the page. Edit it by hand if you like.',
-      on: { input: function () { setResult(this.value, true); } } });
-
-    function setTarget(el) {
-      if (!el || !srcEl(keyOf(el))) { note.textContent = 'Pick a block on the page.'; return; }
-      $$('.ed-ai-on').forEach(function (n) { n.classList.remove('ed-ai-on'); });
-      t = el;
-      t.classList.add('ed-ai-on');
-      targetLabel.textContent = describe(t);
-      var k = kindOf(keyOf(t)), empty = !t.children.length && !t.textContent.trim();
-      $('option[value=edit]', modeSel).disabled = k === 'm' || empty;
-      $('option[value=in]', modeSel).disabled = k === 't' || k === 'm';
-      clearResult();
-      syncMode();
-    }
-    function syncMode() {
-      if (modeSel.selectedOptions[0].disabled) modeSel.value = $$('option', modeSel).filter(function (o) { return !o.disabled; })[0].value;
-      var m = modeSel.value;
-      quick.hidden = m !== 'edit';
-      kits.hidden = !(m === 'in' && t && t.hasAttribute('data-e-canvas'));
-      promptIn.placeholder = {
-        edit: 'Optional: how to rewrite it, e.g. “friendlier, mention the Saturday market”',
-        replace: 'How should it look and read? e.g. “a two-column layout: photo left, text and a button right”',
-        in: t && t.hasAttribute('data-e-canvas') && !t.children.length
-          ? 'Describe the page, or its first section, e.g. “a hero for a pottery studio: big headline, one line, a button to book a class”'
-          : 'What to build here, e.g. “three pricing cards” or “an FAQ with four questions”',
-        style: 'How should it look? e.g. “dark background, more space, rounded corners”',
-        after: 'What comes next, e.g. “a short testimonial from a customer”'
-      }[m];
-    }
-    function clearResult() { result = null; htmlIn.value = ''; preview.hidden = true; }
-    function setResult(html, typed) {
-      result = html;
-      if (!typed) htmlIn.value = html;
-      if (modeSel.value === 'style') {
-        var c = srcEl(keyOf(t)).cloneNode(true);
-        c.style.cssText = cssText(cssFrom(html), c.getAttribute('style'));
-        html = c.outerHTML;
-      }
-      preview.innerHTML = aiSanitize(html, modeSel.value === 'edit' ? 'clean' : 'section');
-      $$('[data-e]', preview).forEach(function (n) { n.removeAttribute('data-e'); });   // never mistaken for the real blocks
-      preview.hidden = !html.trim();
-    }
-    async function generate(instruction) {
-      if (running) return;
-      var m = modeSel.value, sk = t && srcEl(keyOf(t));
-      if (!sk) { note.textContent = t ? 'That block is gone. Pick another.' : 'Pick a block on the page first (Pick on page).'; return; }
-      var inst = instruction || promptIn.value.trim() || (m === 'edit' ? 'Rewrite the content, keeping the same meaning.' : '');
-      if (!inst) { note.textContent = 'Describe what you want first.'; promptIn.focus(); return; }
-      running = true;
-      clearResult();
-      note.textContent = 'Writing…';
-      await aiSetKey(pid, keyIn.value.trim());
-      setModel(modelCustom.value.trim() || modelSel.value || p.defaultModel);
-      if (m === 'replace' && ($('form, iframe, script', sk) || sk.matches('form, iframe'))) { running = false; note.textContent = 'This holds a form or a player, which AI can’t rebuild. Pick a part of it, or choose “Change only its look”.'; return; }
-      var where = '\nIt sits at: ' + crumbs(t) + '\n\nThe element:\n' + sk.outerHTML.slice(0, 6000);
-      var json = '\nReturn JSON only, in the form {"html": "…"}. Mark editable text elements data-e="t0" (list items data-e="i0").';
-      var ask = {
-        edit: 'Rewrite the content INSIDE the HTML element below. Change only the visible words: keep the element and its child elements, the same classes, and every data-e attribute exactly as it appears.\nInstruction: ' + inst +
-          '\nReturn only the new inner HTML (nothing wrapped around the whole element, no markdown fences).' + where,
-        replace: 'Redesign the HTML element below. Write its complete replacement: one or more top-level elements that take its place, same purpose unless told otherwise.\nInstruction: ' + inst + json + where,
-        in: 'Write new HTML to put INSIDE the element below, after what it already contains (if anything): one or more top-level elements that are direct children of it.\nInstruction: ' + inst + json + where,
-        style: 'Change only the look of the HTML element below, with inline CSS on that one element. Its content and children stay as they are. Prefer the site’s custom properties (var(--…)); keep it responsive.\nInstruction: ' + inst +
-          '\nReturn JSON only, in the form {"css": {"background-color": "…", "padding": "…"}}: just the properties to change; an empty string removes one.\nIts computed colours: text ' + getComputedStyle(t).color + ', background ' + getComputedStyle(t).backgroundColor + where,
-        after: 'Write new HTML to insert right AFTER the element below, as its sibling: one or more top-level elements that fit there.\nInstruction: ' + inst + json + where
-      }[m];
-      try {
-        var out = await aiAsk(buildDesignContext(), ask, { json: m !== 'edit', maxTokens: m === 'edit' ? 4000 : 12000 });
-        var html = m === 'style' ? cssLines(out && out.css) : m === 'edit' ? aiSanitize(out, 'text') : aiSanitize(out && out.html, 'section');
-        if (!html || !html.trim()) throw new Error('The model returned empty content. Try again.');
-        if (m === 'edit' && !aiSameKeys(sk, html)) throw new Error('That would have changed the block’s structure, so it was left alone. Try again, or choose “Redesign it”.');
-        setResult(html);
-        note.textContent = 'Check the preview (edit the HTML below if you like), then Apply.';
-      } catch (e) {
-        note.textContent = e.message;
-      }
-      running = false;
-    }
-    function handEdit() {                                     // the block's own HTML, to change by hand
-      var sk = t && srcEl(keyOf(t));
-      if (!sk) return;
-      if (modeSel.value !== 'edit') modeSel.value = 'replace';
-      syncMode();
-      setResult(modeSel.value === 'edit' ? sk.innerHTML : sk.outerHTML);
-      note.textContent = 'Edit the HTML, watch the preview, then Apply.';
-      htmlIn.focus();
-    }
-    function applyResult() {
-      try {
-        if (result == null || !result.trim()) throw new Error('Generate something first (or use Edit HTML).');
-        var m = modeSel.value, k = t && keyOf(t), sk = srcEl(k);
-        if (!sk) throw new Error(t ? 'That block is gone. Pick another.' : 'Pick a block on the page first (Pick on page).');
-        if (m === 'style') { setStyle(t, cssFrom(result)); if (panel) openDesign(); }
-        else if (m === 'edit') {
-          var html = aiSanitize(result, 'clean');
-          if (!aiSameKeys(sk, html)) throw new Error('That changes which parts are editable. Choose “Redesign it” to change the layout.');
-          commit({ t: 'text', id: 'text:' + k, k: k, html: html });
-        } else {
-          var live = insertAt(t, aiSanitize(result, 'section'), m);
-          if (m === 'replace' && live) setTarget(live);
-          else targetLabel.textContent = describe(t);         // no longer "(empty)"
-        }
-        aiCtx = null;                                         // the page changed: rebuild what the AI knows
-        clearResult();
-        note.textContent = 'Applied — Undo takes it back. Carry on, or pick another spot.';
-        refreshBar('AI edit applied — undoable like any other edit.');
-      } catch (e) { note.textContent = e.message; }
-    }
-
-    var head = h('div', { className: 'ed-ai__head', title: 'Drag to move' }, [
-      h('h2', { textContent: 'AI · ' + p.label }),
-      h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: close } })
-    ]);
-    var panel = aiPanel = h('div', { className: 'ed-ai', 'data-ed-ui': '', role: 'dialog', 'aria-label': 'AI assistant' }, [
-      head,
-      h('div', { className: 'ed-ai__body' }, [
-        h('details', { className: 'ed-ai-settings', open: !keyIn.value && !serverKey(pid) }, [
-          h('summary', { textContent: 'Model & key' }),
-          h('label', { className: 'ed-field' }, [h('span', { textContent: 'AI provider' }), provSel]),
-          serverKey(pid) ? h('p', { className: 'ed-note', textContent: 'Ready to use: the site already has access to ' + p.label + '.' }) : h('label', { className: 'ed-field' }, [h('span', { textContent: p.label + ' API key' }), keyIn,
-            h('small', { textContent: p.keyHelp + ' Stored encrypted in this browser; sent only to ' + p.label + (relayed(pid) ? ', through this site’s server, which does not keep it.' : '.') })]),
-          h('label', { className: 'ed-field' }, [h('span', { textContent: 'Model' }), modelSel, modelCustom,
-            h('small', { textContent: pid === 'openrouter'
-              ? 'openrouter/free picks a free model automatically. Free models have strict rate limits.'
-              : 'Models marked (free) cost nothing. Free models rotate, so refresh if one disappears.' })])
-        ]),
-        h('div', { className: 'ed-field' }, [h('span', { textContent: 'Working on' }), targetLabel,
-          h('p', { className: 'ed-ai-run' }, [
-            tool('Pick on page', 'Click any block on the page — a section, a card, a heading, the empty canvas', function () {
-              picking = setTarget;
-              document.documentElement.classList.add('ed-picking');
-              note.textContent = 'Click a block on the page (Esc to cancel).';
-            }),
-            tool('⤴ Bigger', 'The block around this one (e.g. the whole card or section)', function () {
-              var up = t && t.parentElement && t.parentElement.closest('[data-e]');
-              if (up && srcEl(keyOf(up))) setTarget(up); else note.textContent = 'Nothing editable around this.';
-            }),
-            tool('Edit HTML', 'Change this block’s HTML by hand', handEdit)
-          ])]),
-        h('label', { className: 'ed-field' }, [h('span', { textContent: 'What to do' }), modeSel]),
-        quick,
-        h('label', { className: 'ed-field' }, [h('span', { textContent: 'Instruction' }), promptIn]),
-        kits,
-        h('p', { className: 'ed-ai-run' }, [tool('Generate', 'Ask the AI (⌘/Ctrl+Enter)', function () { generate(); })]),
-        note,
-        preview,
-        h('label', { className: 'ed-field' }, [h('span', { textContent: 'HTML' }), htmlIn]),
-        h('p', { className: 'ed-ai-run' }, [h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Apply', on: { click: applyResult } })])
-      ])
-    ]);
-    function close() {
-      stopPicking();
-      $$('.ed-ai-on').forEach(function (n) { n.classList.remove('ed-ai-on'); });
-      panel.remove();
-      if (aiPanel === panel) aiPanel = null;
-    }
-    // Drag by the title bar; the position is kept for the next time it opens.
-    head.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('button')) return;
-      var r = panel.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-      head.setPointerCapture(e.pointerId);
-      function mv(ev) {
-        aiPos = [Math.max(0, Math.min(ev.clientX - dx, UI.defaultView.innerWidth - 80)), Math.max(0, Math.min(ev.clientY - dy, UI.defaultView.innerHeight - 40))];
-        place();
-      }
-      function up() { head.removeEventListener('pointermove', mv); head.removeEventListener('pointerup', up); }
-      head.addEventListener('pointermove', mv);
-      head.addEventListener('pointerup', up);
-    });
-    function place() { if (aiPos) { panel.style.left = aiPos[0] + 'px'; panel.style.top = aiPos[1] + 'px'; panel.style.right = panel.style.bottom = 'auto'; } }
-    place();
-    UI.body.append(panel);
-    if (mode) modeSel.value = mode;
-    else if (t && t.hasAttribute('data-e-canvas')) modeSel.value = 'in';
-    if (t) setTarget(t); else note.textContent = 'Pick a block on the page to work on.';
-    (keyIn.value || serverKey(pid) ? promptIn : keyIn).focus();
-    if (ask) { if (keyIn.value || serverKey(pid)) generate(); else note.textContent = 'Choose an AI and add its key once, then press Generate.'; }
+    var where = '\nIt sits at: ' + crumbs(t) + '\n\nThe element:\n' + sk.outerHTML.slice(0, 6000);
+    var json = '\nReturn JSON only, in the form {"html": "…"}. Mark editable text elements data-e="t0" (list items data-e="i0").';
+    var ask = {
+      edit: 'Rewrite the content INSIDE the HTML element below. Change only the visible words: keep the element and its child elements, the same classes, and every data-e attribute exactly as it appears.\nInstruction: ' + inst +
+        '\nReturn only the new inner HTML (nothing wrapped around the whole element, no markdown fences).' + where,
+      replace: 'Redesign the HTML element below. Write its complete replacement: one or more top-level elements that take its place, same purpose unless told otherwise.\nInstruction: ' + inst + json + where,
+      in: 'Write new HTML to put INSIDE the element below, after what it already contains (if anything): one or more top-level elements that are direct children of it.\nInstruction: ' + inst + json + where,
+      style: 'Change only the look of the HTML element below, with inline CSS on that one element. Its content and children stay as they are. Prefer the site’s custom properties (var(--…)); keep it responsive.\nInstruction: ' + inst +
+        '\nReturn JSON only, in the form {"css": {"background-color": "…", "padding": "…"}}: just the properties to change; an empty string removes one.\nIts computed colours: text ' + getComputedStyle(t).color + ', background ' + getComputedStyle(t).backgroundColor + where,
+      after: 'Write new HTML to insert right AFTER the element below, as its sibling: one or more top-level elements that fit there.\nInstruction: ' + inst + json + where
+    }[m];
+    var out = await aiAsk(buildDesignContext(), ask, { json: m !== 'edit', maxTokens: m === 'edit' ? 4000 : 12000 });
+    var html = m === 'style' ? cssLines(out && out.css) : m === 'edit' ? aiSanitize(out, 'text') : aiSanitize(out && out.html, 'section');
+    if (!html || !html.trim()) throw new Error('The AI sent back nothing. Try again.');
+    if (m === 'edit' && !aiSameKeys(sk, html)) throw new Error('That would have changed more than the words, so nothing was changed. Try again, or choose “Everything inside”.');
+    return html;
   }
 
   // A new, empty page: this page's <head> and shared blocks (header, footer) around an empty canvas
@@ -3460,7 +3415,7 @@
   var css = [
     ':root{--ed-ink:#1e1e1e;--ed-paper:#fff;--ed-gold:#0b74de;--ed-line:#dcdcdc;--ed-z:1}',
     '.ed-classic body{padding-bottom:64px}',
-    '.ed-bar{position:fixed;inset:auto 0 0 0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 12px;background:var(--ed-ink);color:#fff;font:14px/1.3 system-ui,sans-serif;box-shadow:0 -4px 18px rgba(0,0,0,.25)}',
+    '.ed-bar{position:fixed;inset:auto 0 0 0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 12px;background:#fff;color:var(--ed-ink);border-top:1px solid var(--ed-line);font:14px/1.3 system-ui,sans-serif}.ed-classic .ed-bar .ed-btn:not(.ed-btn--gold){border-color:var(--ed-line);background:#fff}.ed-classic .ed-bar .ed-btn:hover:not(:disabled,.ed-btn--gold){background:#f0f0f0}',
     '.ed-group{display:flex;gap:6px;align-items:center}.ed-end{margin-left:auto}',
     '.ed-status{flex:1 1 180px;opacity:.85;min-width:0}',
     '.ed-btn{font:inherit;font-size:13px;padding:6px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}',
@@ -3536,25 +3491,11 @@
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',
     '.ed-swatches{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ed-swatches button[data-v],.ed-swatches input[type=color]{width:28px;height:28px;padding:0;border-radius:6px;border:1px solid var(--ed-line);cursor:pointer}.ed-swatches [aria-pressed=true]{outline:2px solid var(--ed-gold);outline-offset:2px}.ed-none{font:12px system-ui,sans-serif;padding:5px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}',
     '.ed-ov [hidden],.ed-item [hidden],.ed-item[hidden]{display:none!important}',
-    ':is(.ed-shell,.ed-modal,.ed-ai,.ed-drawer,.ed-menu,.ed-item) :focus-visible{outline:2px solid var(--ed-gold);outline-offset:1px}',
+    ':is(.ed-shell,.ed-modal,.ed-drawer,.ed-menu,.ed-item) :focus-visible{outline:2px solid var(--ed-gold);outline-offset:1px}',
     '.ed-ai-run{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}',
-    '.ed-ai-render{border:1px solid var(--ed-line);border-radius:8px;padding:10px;background:#fff;margin:6px 0 12px;max-height:260px;overflow:auto}',
-    '.ed-ai{position:fixed;margin:0;padding:0;box-sizing:border-box;right:16px;bottom:72px;z-index:2147483002;width:min(440px,calc(100vw - 16px));max-height:calc(100vh - 90px);display:flex;flex-direction:column;background:var(--ed-paper);color:var(--ed-ink);font:14px/1.4 system-ui,sans-serif;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.35)}',
-    '.ed-ai__head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ed-line);cursor:move;touch-action:none;user-select:none}',
-    '.ed-ai__head h2{font:600 15px system-ui,sans-serif;margin:0}',
-    '.ed-ai__body{overflow:auto;padding:12px 14px}',
-    '.ed-ai .ed-btn{color:var(--ed-ink);border-color:var(--ed-line);background:#fff}.ed-ai .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold)}',
-    '.ed-ai .ed-select{width:100%;margin-bottom:4px}',
-    '.ed-ai textarea[data-ai=html]{font:12px/1.45 ui-monospace,monospace}',
-    '.ed-ai-settings{margin:0 0 12px;border:1px solid var(--ed-line);border-radius:8px;padding:6px 10px}.ed-ai-settings summary{cursor:pointer;font-weight:600}',
-    '.ed-ai-target{display:block;font:12px ui-monospace,monospace;background:#fff;border:1px solid var(--ed-line);border-radius:6px;padding:5px 7px;overflow-wrap:anywhere}',
-    '.ed-ai-quick{grid-template-columns:repeat(auto-fill,minmax(90px,1fr));margin:0 0 12px}',
-    '.ed-on .ed-ai-on{outline:2px solid #3a7bd5!important;outline-offset:3px}',
-    '.ed-ai [hidden]{display:none!important}',
-    '.ed-picking,.ed-picking *{cursor:crosshair!important}',
     '.ed-on [data-e-canvas]:empty{display:grid;place-items:center;min-height:55vh;margin:16px;border:2px dashed var(--ed-gold);border-radius:12px;cursor:pointer;background:rgba(190,222,255,.15)}',
-    '.ed-on [data-e-canvas]:empty::before{content:"Empty canvas \\2014  click to build this page with AI or a starter kit";font:16px system-ui,sans-serif;color:#0a5fb8}',
-    '@media (max-width:700px){.ed-classic body{padding-bottom:170px}.ed-status{order:9;flex-basis:100%}.ed-end{margin-left:0}.ed-drawer{top:auto;left:0;width:auto;height:52vh;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.25)}.ed-ai{left:8px;right:8px;bottom:8px;width:auto;max-height:70vh}}',
+    '.ed-on [data-e-canvas]:empty::before{content:"Empty canvas \\2014  click to add its first section";font:16px system-ui,sans-serif;color:#0a5fb8}',
+    '@media (max-width:700px){.ed-classic body{padding-bottom:170px}.ed-status{order:9;flex-basis:100%}.ed-end{margin-left:0}.ed-drawer{top:auto;left:0;width:auto;height:52vh;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.25)}}',
     // shared by both layouts
     '.ed-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.ed-i{display:inline-flex;width:16px;height:16px;flex:none}.ed-i svg{display:block;width:16px;height:16px}.ed-words{display:inline-flex;gap:2px}.ed-words[hidden]{display:none!important}.ed-words .ed-btn:first-child{font-weight:700}.ed-words .ed-btn:nth-child(2){font-style:italic}',
     '.ed-btn--i{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:6px}',
@@ -3567,7 +3508,8 @@
     '.ed-arming,.ed-arming *{cursor:crosshair!important}.ed-dims{display:none}',
     '.ed-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 10px}.ed-numbox{display:flex;align-items:center;border:1px solid var(--ed-line);border-radius:6px;background:#fff;min-width:0}.ed-numbox span{flex:none;width:46px;padding:0 0 0 8px;font-size:12px;color:#666;cursor:ew-resize;user-select:none;touch-action:none}.ed-numbox .ed-num{flex:1;width:100%;min-width:0;border:0;background:none;text-align:right}.ed-numbox:focus-within{border-color:var(--ed-gold)}',
     '.ed-chips{display:flex;flex-wrap:wrap;gap:6px}.ed-chips button{margin:0;font:12px/1.2 system-ui,sans-serif;padding:6px 9px;border:1px solid var(--ed-line);border-radius:99px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-chips button:hover{border-color:var(--ed-gold)}',
-    '.ed-askai{display:grid;gap:8px;margin:0 0 12px;padding:10px;border-radius:10px;background:#eef5ff}.ed-askai strong{display:flex;gap:6px;align-items:center;font-size:13px}.ed-askai textarea{font:13px/1.4 system-ui,sans-serif;width:100%;min-height:0;box-sizing:border-box;padding:7px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);resize:vertical}.ed-askai .ed-seg{margin:0}.ed-askai .ed-btn{justify-self:end}',
+    '.ed-askai{display:grid;gap:8px;margin:0 0 12px;padding:10px;border-radius:10px;background:#eef5ff}.ed-askai strong{display:flex;gap:6px;align-items:center;font-size:13px}.ed-askai textarea{font:13px/1.4 system-ui,sans-serif;width:100%;min-height:0;box-sizing:border-box;padding:7px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);resize:vertical}.ed-askai .ed-seg{margin:0}.ed-askai .ed-seg button{flex:1 0 auto;font-size:12px;padding:6px 7px}.ed-askai>.ed-btn{justify-self:start}.ed-askai .ed-ai-run{margin:0}.ed-askai p{margin:0}.ed-ask-end{display:flex;justify-content:space-between;align-items:center;gap:8px}.ed-ask-said{font-size:13px;overflow-wrap:anywhere}.ed-ask-err{color:#a3261b;font-size:13px}.ed-askai ol{margin:0;padding-left:18px;font-size:13px}.ed-askai li{margin:0 0 4px}.ed-textlink{justify-self:start;margin:0;padding:2px 0;border:0;background:none;color:#0a5fb8;font:12px/1.4 system-ui,sans-serif;text-align:left;text-decoration:underline;cursor:pointer}.ed-textlink[hidden]{display:none}',
+    '.ed-away{display:none!important}.ed-try{outline:2px dashed var(--ed-gold)!important;outline-offset:3px}.ed-code{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;resize:vertical}',
     '.ed-modal--wide{width:min(960px,calc(100vw - 32px))}.ed-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;max-height:62vh;overflow:auto;padding:2px}.ed-pick{display:grid;gap:8px;align-content:start;margin:0;padding:8px;border:1px solid var(--ed-line);border-radius:10px;background:#fff;color:var(--ed-ink);font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pick:hover,.ed-pick:focus-visible{border-color:var(--ed-gold);box-shadow:0 0 0 1px var(--ed-gold);outline:0}',
     '.ed-thumb{position:relative;display:block;height:120px;overflow:hidden;border-radius:6px;background:var(--ed-thumb,#f5f5f5);pointer-events:none}.ed-thumb--ai{display:grid;place-items:center;color:var(--ed-gold)}.ed-thumb__in{position:absolute;left:0;top:0;width:1200px;transform:scale(var(--s,.17));transform-origin:0 0;text-align:left}.ed-thumb__in [data-e-box]:empty,.ed-thumb__in div:empty:not([aria-hidden]){min-height:340px;border:6px dashed #9bbbe0;border-radius:24px}',
     // the workspace, in the window
@@ -3580,7 +3522,12 @@
     '.ed-tabs{display:flex;gap:2px;padding:8px 8px 0}.ed-tabs button{margin:0;flex:1;padding:6px;border:0;border-radius:6px;background:none;color:#666;font:600 12px/1.3 system-ui,sans-serif;cursor:pointer}.ed-tabs button:hover{background:#f2f2f2}.ed-tabs [aria-selected=true]{background:#ededed;color:var(--ed-ink)}',
     '.ed-pagerow{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:7px 8px;border:0;border-radius:6px;background:none;color:inherit;font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pagerow:hover{background:#f2f2f2}.ed-pagerow[aria-current=true]{background:#dcebff;font-weight:600}.ed-pagerow span:not(.ed-i){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.ed-pagerow small{color:#0a5fb8}.ed-wide{width:100%}.ed-side .ed-btn{color:var(--ed-ink);border-color:var(--ed-line);background:#fff}.ed-side .ed-btn:hover{border-color:var(--ed-gold)}.ed-side .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold)}',
     '.ed-right .ed-slide{grid-template-columns:78px minmax(0,1fr) 58px;font-size:12px}.ed-right .ed-field>span{font-size:12px;font-weight:500;color:#555}.ed-right .ed-select{width:100%;border:1px solid var(--ed-line);height:32px}.ed-right .ed-seg button{font-size:12px;padding:6px 4px;margin:0}.ed-right summary{font-size:13px}.ed-left .ed-lib{gap:6px}.ed-left .ed-choice{padding:8px;font-size:12px;margin:0;min-height:36px}.ed-left .ed-choice .ed-thumb{--s:.079;height:52px}',
-    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}.ed-shell .ed-design{width:auto}',
+    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}.ed-shell .ed-design{width:auto}.ed-nav,.ed-sheet-x{display:none}.ed-bar--top .ed-pagename{flex:none;max-width:150px}',
+    // narrow windows: the panels are sheets, opened from the tab bar
+    // tablet: the open panel stands beside the page, which shrinks to fit; phone: it covers the lower half
+    '@media (max-width:899px){.ed-shell,.ed-shell.ed-focus{grid-template:48px 34px minmax(0,1fr) 54px/minmax(0,1fr)}.ed-stage{grid-area:2/1/4/2}.ed-side{display:none}.ed-bar--top :is(.ed-tools,.ed-ai-btn,.ed-select){display:none}.ed-nav{grid-area:4/1/5/-1;display:flex;background:#fff;border-top:1px solid var(--ed-line);z-index:3}.ed-nav button{flex:1;display:grid;place-items:center;align-content:center;gap:2px;margin:0;padding:4px;border:0;background:none;color:#555;font:11px/1.2 system-ui,sans-serif;cursor:pointer}.ed-nav [aria-pressed=true]{color:#0a5fb8;font-weight:600;background:#eef5ff}.ed-sheet-x{border:0;margin:0;padding:0 14px;background:#fff;color:#0a5fb8;font:600 12px/1.2 system-ui,sans-serif;text-align:right;cursor:pointer}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right,.ed-shell:is([data-sheet=left],[data-sheet=right])>.ed-sheet-x{display:flex;justify-content:flex-end;align-items:center}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right{align-items:stretch;justify-content:flex-start}.ed-previewing>:is(.ed-nav,.ed-sheet-x,.ed-side){display:none!important}.ed-shell.ed-previewing{grid-template:48px 0 minmax(0,1fr) 0/minmax(0,1fr)}.ed-shell>.ed-drawer{width:min(420px,100vw);z-index:4;height:auto;left:auto;border-radius:0}:is(.ed-lib .ed-choice,.ed-layer){touch-action:pan-y}}',
+    '@media (min-width:600px) and (max-width:899px){.ed-shell[data-sheet=left]:not(.ed-previewing){grid-template-columns:300px minmax(0,1fr)}.ed-shell[data-sheet=left]:not(.ed-previewing)>.ed-stage{grid-column:2}.ed-shell[data-sheet=right]:not(.ed-previewing){grid-template-columns:minmax(0,1fr) 300px}.ed-shell>.ed-bar--top{grid-column:1/-1}[data-sheet=left]>.ed-left{grid-area:3/1}[data-sheet=left]>.ed-sheet-x{grid-area:2/1}[data-sheet=right]>.ed-right{grid-area:3/2}[data-sheet=right]>.ed-sheet-x{grid-area:2/2}.ed-bar--top .ed-status{max-width:34vw}}',
+    '@media (max-width:599px){.ed-shell,.ed-shell.ed-focus{grid-template:70px minmax(0,1fr) auto auto 54px/minmax(0,1fr)}.ed-stage{grid-area:2/1}.ed-nav{grid-area:5/1}.ed-devices{display:none!important}.ed-bar--top{height:48px;position:relative;gap:4px;padding:0 6px}.ed-bar--top .ed-status{position:absolute;left:14px;right:14px;top:47px}.ed-bar--top .ed-end>.ed-btn:not(.ed-btn--i,.ed-btn--gold){padding:6px}.ed-end>[title^="Ask Claude"]{display:none}.ed-bar--top .ed-pagename{max-width:96px}[data-sheet=left]>.ed-left,[data-sheet=right]>.ed-right{grid-area:4/1;height:42vh;border:0}.ed-sheet-x{grid-area:3/1;height:34px;border-top:1px solid var(--ed-line);box-shadow:0 -4px 14px rgba(0,0,0,.08);z-index:1}.ed-shell.ed-previewing{grid-template:70px minmax(0,1fr) 0 0 0/minmax(0,1fr)}.ed-shell>.ed-drawer{top:71px;left:0;width:auto}.ed-side input:not([type=range],[type=color],[type=checkbox]),.ed-side textarea,.ed-side select{font-size:16px!important}}',
     // the workspace, inside the page's frame
     '.ed-canvas.ed-on [contenteditable]{outline:0}.ed-canvas.ed-on [contenteditable]:focus{outline:0;background:none}.ed-canvas.ed-on img[data-e]:hover{outline:0}.ed-canvas.ed-on .ed-current,.ed-canvas.ed-on .ed-current[style*=contents]>*{box-shadow:none}.ed-canvas.ed-on [data-e].ed-hover{outline:calc(1.5px*var(--ed-z)) solid var(--ed-gold)!important;outline-offset:0!important}',
     '.ed-canvas .ed-item{transform:scale(var(--ed-z));transform-origin:0 0;max-width:none;width:max-content}.ed-canvas .ed-item .ed-btn{border-color:transparent;background:none;min-height:28px;margin:0}.ed-canvas .ed-item .ed-btn:hover{background:rgba(255,255,255,.18)}',

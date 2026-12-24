@@ -64,25 +64,25 @@ Save replays each edited page's operations onto the current file and commits all
 Editors can: type text; bold/italic/links/colour/size/font; duplicate, move, remove, copy and paste
 blocks and whole sections (<main> is keyed as a list), including across pages; replace images;
 change YouTube embeds (iframe .../embed/ID or [data-yt-id]) and audio (<audio>, [data-audio]);
-edit <select> options; edit page meta; edit the data file as a form; use the AI panel (movable;
-pick any keyed block on the page, then: rewrite its words in place — data-e keys are checked and
-preserved —, redesign it (replace, layout may change), build inside it (append), or add after it;
-results show as a preview and as hand-editable HTML; "Edit HTML" edits a block's HTML directly).
+edit <select> options; edit page meta; edit the data file as a form; edit any block's
+HTML; ask AI about the selected block in the side panel (style = only its look, replace = everything
+inside, edit = only the words, data-e keys checked and preserved, in = add inside, after = add below).
+The answer is tried on the page, then kept as one op, retried or discarded.
 The AI is given the page's CSS rules and HTML outline. Free models through OpenRouter (opencode Zen
-is built in but hidden: it sends no CORS headers), model chosen in the panel, called directly from the browser; the owner's key is
+is built in but hidden: it sends no CORS headers), model chosen in AI settings, called directly from the browser; the owner's key is
 stored in localStorage encrypted with a non-extractable AES-GCM key kept in IndexedDB, and sent
 only to that provider. Generated HTML is sanitized and committed as an ordinary op (after | in |
 replace | text), so it undoes, drafts and saves like any typed change.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
 admin.html; a file sent without a sha must not exist). "New page" copies the head and global blocks
-around <main data-e-canvas>, an empty canvas built with the AI or from a starter kit (STARTERS in
+around <main data-e-canvas>, an empty canvas filled with the AI, sections or a starter kit (STARTERS in
 editor.js: landing, studio, bakery). `handpress blank page.html [--kit landing|studio|bakery]` writes a
 canvas page, empty or pre-filled with that kit, to start a site from nothing. The keying script keys a
 data-e-canvas element (and an empty <main>, which it marks as one) as a list even when empty.
 
-Windows of 900px and more get a workspace: the page in an iframe canvas (same origin; X-Frame-Options or
-frame-ancestors that forbid it fall back to the one-bar layout), pages/layers/blocks on the left,
-properties on the right. data-e-box marks a container that may be empty and filled; data-name is a
+The editor is a workspace: the page in an iframe canvas (same origin; X-Frame-Options or
+frame-ancestors that forbid it fall back to editing in the page, with one bar), pages/layers/blocks on
+the left, properties and AI on the right. Under 900px these open from a tab bar at the bottom. data-e-box marks a container that may be empty and filled; data-name is a
 layer's name. Forms: window.EDITOR_HOOKS.forms {classes, attrs, style, button, section} turns the form
 tools on; markup is <form data-form="name" data-thanks="text" action="/api/form"> with [data-field]
 questions and a hidden "company" trap; the site sends and receives it. newPage(doc, file, copy)

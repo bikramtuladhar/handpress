@@ -22,6 +22,7 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
 await ctx.addCookies([{ name: 'sess', value: await signSession('admin@example.com', 'testsecret'), url: B }, { name: 'ed', value: '1', url: B }]);
 await ctx.addInitScript(() => localStorage.setItem('ed-compact', '1'));
 const page = await ctx.newPage();
+page.setDefaultTimeout(8000);
 const errors = []; page.on('pageerror', e => errors.push(e.message));
 page.on('dialog', d => d.accept());
 await page.goto(B + '/');
@@ -30,7 +31,9 @@ const saveLabel = () => page.locator('.ed-bar button', { hasText: /^Save/ }).tex
 await ready();
 console.log('editor booted from config; editable units:', await page.locator('[contenteditable]').count());
 
-// The guide opens by itself on the first visit to a page, with this site's tips (EDITOR_HOOKS.guide).
+// The guide, with this site's tips (EDITOR_HOOKS.guide). It never opens by itself.
+assert.equal(await page.locator('.ed-drawer').count(), 0);
+await page.locator('.ed-bar button', { hasText: /^Guide$/ }).click();
 assert.equal(await page.locator('.ed-drawer .ed-guide').first().locator('li').count(), 3, 'guide tips for index.html');
 await page.locator('.ed-drawer button', { hasText: 'Show me' }).last().click();
 assert.equal(await page.locator('.ed-flash').count(), 1, 'Show me highlights the part');
@@ -129,104 +132,98 @@ const aiBlockKey = text => page.evaluate(t => {
 }, text);
 
 await ready();
-const P = '.ed-ai';                                   // the movable AI panel
-const openAiBar = () => page.locator('.ed-bar button', { hasText: /^AI$/ }).click();
-const generate = async () => { await page.locator(P + ' button', { hasText: 'Generate' }).click(); await page.locator(P + ' .ed-ai-render').waitFor({ state: 'visible' }); };
-const apply = () => page.locator(P + ' button', { hasText: /^Apply$/ }).click();
-await openAiBar();
-await page.locator(P + ' input[type=password]').fill('sk-or-test');
-await page.waitForFunction(() => Array.from(document.querySelectorAll('.ed-ai select[data-ai=model] option')).some(o => o.value === 'test/model-free'));
-await page.locator(P + ' select[data-ai=model]').selectOption('test/model-free');
-assert.equal(await page.locator(P + ' select[data-ai=model] option', { hasText: 'paid/model' }).count(), 0, 'paid models filtered out');
-assert.equal(await page.locator(P + ' select[data-ai=mode]').inputValue(), 'edit', 'from the bar: works on the last block');
-await page.locator(P + ' select[data-ai=mode]').selectOption('after');
-await page.locator(P + ' textarea[data-ai=prompt]').fill('a short line about fresh bread');
-await generate();
+const P = '.ed-askai';                                // the AI box in the panel
+const bar = t => page.locator('.ed-bar button', { hasText: t }).click();
+const mode = m => page.locator(P + ` [data-m=${m}]`).click();
+const tried = async () => { try { await page.locator(P + ' button', { hasText: /^Keep$/ }).waitFor({ timeout: 8000 }); } catch { throw new Error('no AI version; the box says: ' + await page.locator(P).allTextContents()); } };
+const ask = async text => { await page.locator(P + ' textarea').fill(text); await page.keyboard.press('Enter'); };
+const keep = () => page.locator(P + ' button', { hasText: /^Keep$/ }).click();
+const undoOnce = async () => { await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready(); };
+await page.locator('main h1').scrollIntoViewIfNeeded();
+await bar(/^AI$/);
+await ask('a short line about fresh bread');              // no key yet: the settings open first, once
+await page.locator('.ed-modal input[type=password]').fill('sk-or-test');
+await page.locator('.ed-modal summary', { hasText: 'Model' }).click();
+await page.waitForFunction(() => Array.from(document.querySelectorAll('.ed-modal select[data-ai=model] option')).some(o => o.value === 'test/model-free'));
+await page.locator('.ed-modal select[data-ai=model]').selectOption('test/model-free');
+assert.equal(await page.locator('.ed-modal option', { hasText: 'paid/model' }).count(), 0, 'paid models filtered out');
+await page.locator('.ed-modal button', { hasText: 'Connect and go' }).click();
+await tried();
 const stored = await page.evaluate(() => localStorage['ed-ai']);
 assert.doesNotMatch(stored, /sk-or-test/, 'the API key is not stored in plain text');
 assert.ok(JSON.parse(stored).sealed.openrouter, 'the API key is stored encrypted');
-assert.match(await page.locator(P + ' .ed-ai-render').textContent(), /Fresh AI bread/, 'AI preview rendered');
-assert.equal(await page.locator(P + ' .ed-ai-render script').count(), 0, 'script stripped from AI output');
-assert.match(await page.locator(P + ' textarea[data-ai=html]').inputValue(), /Fresh AI bread/, 'the HTML is shown for hand edits');
-await page.locator(P + ' textarea[data-ai=html]').fill('<p class="lede" data-e="t0">Fresh AI bread, edited by hand.</p>');
-assert.match(await page.locator(P + ' .ed-ai-render').textContent(), /edited by hand/, 'preview follows the hand-edited HTML');
-await apply();
-await page.waitForFunction(() => /edited by hand/.test(document.querySelector('main').textContent));
-assert.match(await saveLabel(), /\(1\)/, 'AI insert is a draft edit');
-assert.match(await aiBlockKey('edited by hand'), /^[tmi]\d+$/, 'AI block got a fresh editable key');
-await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
-assert.doesNotMatch(await page.locator('main').textContent(), /edited by hand/, 'undo removed the AI block');
-
-// The key survives the reload (decrypted with this browser's vault); keyless output is still editable.
-await openAiBar();
-assert.equal(await page.locator(P + ' input[type=password]').inputValue(), 'sk-or-test', 'key decrypted after reload');
-await page.locator(P + ' select[data-ai=mode]').selectOption('after');
-await page.locator(P + ' textarea[data-ai=prompt]').fill('another line');
-await generate();
-await apply();
+assert.match(await page.locator('.ed-try').textContent(), /Fresh AI bread/, 'tried on the page');
+assert.equal(await page.locator('.ed-try script').count(), 0, 'script stripped from AI output');
+assert.equal(await saveLabel(), 'Save', 'not an edit until it is kept');
+await page.locator(P + ' button', { hasText: 'Edit its HTML' }).click();
+assert.match(await page.locator('.ed-code').inputValue(), /Fresh AI bread/);
+await page.locator('.ed-code').fill('<p class="lede" data-e="t0">Fresh AI bread, edited by hand.</p>');
+await page.locator('.ed-modal button', { hasText: 'Show it' }).click();
+await page.locator('.ed-try', { hasText: 'edited by hand' }).waitFor();
+await page.locator(P + ' button', { hasText: 'Discard' }).click();
+assert.equal(await page.locator('.ed-try').count(), 0, 'discard puts the page back');
+assert.doesNotMatch(await page.locator('main').textContent(), /edited by hand/);
+await ask('another line'); await tried(); await keep();
 await page.waitForFunction(() => /Second AI block/.test(document.querySelector('main').textContent));
 assert.match(await aiBlockKey('Second AI block'), /^[tmi]\d+$/, 'keyless AI output still made editable');
-await page.locator(P + ' button', { hasText: 'Close' }).click();
-await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
-console.log('ai panel generate + hand-edit HTML + sanitize + encrypted key + undo ok');
+assert.match(await saveLabel(), /\(1\)/, 'a kept version is a draft edit');
+await undoOnce();
+assert.doesNotMatch(await page.locator('main').textContent(), /Second AI block/, 'undo removed the AI block');
 
-// The panel moves by its title bar.
-await openAiBar();
-const box0 = await page.locator(P).boundingBox();
-await page.mouse.move(box0.x + 40, box0.y + 15); await page.mouse.down();
-await page.mouse.move(box0.x - 260, box0.y + 60, { steps: 5 }); await page.mouse.up();
-const box1 = await page.locator(P).boundingBox();
-assert.ok(box1.x < box0.x - 200 && box1.y > box0.y + 40, 'panel dragged');
-await page.locator(P + ' button', { hasText: 'Close' }).click();
+// The key survives the reload (decrypted with this browser's vault).
+await bar(/^AI$/);
+await page.locator(P + ' .ed-textlink', { hasText: 'OpenRouter' }).click();
+await page.waitForFunction(() => document.querySelector('.ed-modal input[type=password]')?.value === 'sk-or-test');
+await page.locator('.ed-modal button', { hasText: 'Cancel' }).click();
+console.log('ai settings + try on the page + hand-edit + discard + keep + encrypted key + undo ok');
 
-// In place: a text unit, then a whole card — its structure, classes and keys must survive.
+// In place: a text, then a whole card — its structure, classes and keys must survive.
 await page.locator('[data-e="t2"]').click();
-await page.locator('.ed-item button[title^="Rewrite this block"]').click();
-await page.locator(P + ' .ed-choice', { hasText: 'Rewrite' }).first().click();
-await page.locator(P + ' .ed-ai-render').waitFor({ state: 'visible' });
-await apply();
+await page.locator('.ed-item button[title="Change this with AI"]').click();
+await page.locator(P + ' .ed-chips button', { hasText: 'Clearer' }).click();
+await tried(); await keep();
 assert.match(await page.locator('[data-e="t2"]').textContent(), /rewritten by the test/, 'text block rewritten in place');
-
-// Pick on page: choose the card by clicking it, then rewrite it in place.
-await page.locator(P + ' button', { hasText: 'Pick on page' }).click();
 await page.locator('[data-e="i12"] h3').click();
-await page.locator(P + ' button', { hasText: '⤴ Bigger' }).click();
-assert.match(await page.locator(P + ' .ed-ai-target').textContent(), /<article|<div|<li/, 'picked the card');
-await page.locator(P + ' .ed-choice', { hasText: 'Rewrite' }).first().click();
-await page.locator(P + ' .ed-ai-render').waitFor({ state: 'visible' });
-await apply();
+await page.locator('.ed-item button[title^="Select the block around"]').click();
+await page.locator('.ed-item button[title="Change this with AI"]').click();
+assert.match(await page.locator('.ed-current').getAttribute('data-e'), /^i12$/, 'picked the card');
+await mode('edit'); await ask('friendlier'); await tried(); await keep();
 await page.waitForFunction(() => /AI country sourdough/.test(document.querySelector('[data-e="i12"]').textContent));
 assert.equal(await page.locator('[data-e="i12"] img').count(), 1, 'card kept its image');
 assert.equal(await page.locator('[data-e="m6"]').count(), 1, 'image key m6 preserved');
 assert.equal(await page.locator('[data-e="t7"]').count(), 1, 'text key t7 preserved');
 
-// A model that would restructure the block is refused in "Rewrite its words" (the aiSameKeys guard).
-await page.locator(P + ' textarea[data-ai=prompt]').fill('DROPKEYS');
-await page.locator(P + ' button', { hasText: 'Generate' }).click();
-await page.waitForFunction(() => /changed the block.s structure/.test(document.querySelector('.ed-ai').textContent));
+// "Only the words" that would restructure the block is refused (the aiSameKeys guard), and says so in the box.
+await mode('edit'); await ask('DROPKEYS');
+await page.locator(P + ' [role=alert]', { hasText: 'more than the words' }).waitFor();
+assert.equal(await page.locator(P + ' textarea').inputValue(), 'DROPKEYS', 'what was asked is still there to change');
 assert.match(await page.locator('[data-e="i12"] h3').textContent(), /AI country sourdough/, 'restructuring refused, block left alone');
 
-// "Redesign it" may restructure: the card is replaced, and its new parts are editable.
-await page.locator(P + ' select[data-ai=mode]').selectOption('replace');
-await page.locator(P + ' textarea[data-ai=prompt]').fill('REDESIGN as a quote');
-await generate();
-await apply();
+// "Everything inside" may restructure: the card is replaced, and its new parts are editable.
+await mode('replace'); await ask('REDESIGN as a quote'); await tried();
+assert.equal(await page.locator('[data-e="i12"]').isVisible(), false, 'the old card is out of the way while trying');
+await keep();
 await page.waitForFunction(() => /A redesigned card/.test(document.querySelector('main').textContent));
 assert.equal(await page.locator('[data-e="i12"]').count(), 0, 'old card replaced');
 assert.match(await aiBlockKey('A redesigned card'), /^[tmi]\d+$/, 'redesign is editable');
 
-// "Build inside it": the products list gets new content at its end.
-await page.locator(P + ' button', { hasText: 'Pick on page' }).click();
+// "Add inside": the products section gets new content at its end.
 await page.locator('main > section').nth(1).click({ position: { x: 3, y: 3 } });
-await page.locator(P + ' select[data-ai=mode]').selectOption('in');
-await page.locator(P + ' textarea[data-ai=prompt]').fill('INSIDE: a note');
-await generate();
-await apply();
+await page.locator('.ed-item button[title="Change this with AI"]').click();
+await mode('in'); await ask('INSIDE: a note'); await tried(); await keep();
 await page.waitForFunction(() => /Built inside/.test(document.querySelector('main > section:nth-of-type(2)').textContent));
-await page.locator(P + ' button', { hasText: 'Close' }).click();
-for (let i = 0; i < 4; i++) { await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready(); }
+for (let i = 0; i < 4; i++) await undoOnce();
 assert.equal(await page.locator('[data-e="i12"]').count(), 1, 'undo brought the original card back');
-console.log('ai pick + in-place rewrite + structure guard + redesign + build inside ok');
+
+// Any block's own HTML, by hand.
+await page.locator('[data-e="t2"]').click();
+await page.locator('.ed-item button', { hasText: /^Design$/ }).click();
+await page.locator('.ed-drawer button', { hasText: 'Edit HTML' }).click();
+await page.locator('.ed-code').fill('Typed as <em>HTML</em>');
+await page.locator('.ed-modal button', { hasText: 'Apply' }).click();
+assert.equal(await page.locator('[data-e="t2"] em').textContent(), 'HTML');
+await undoOnce();
+console.log('ai in-place rewrite + structure guard + everything inside + add inside + edit HTML ok');
 
 // opencode refuses calls from a web page, so the Worker relays it (src/ai.js); the browser's key goes along as a header.
 let relayed;
@@ -235,21 +232,20 @@ await page.route('**/api/ai*', route => {
   relayed = { key: route.request().headers()['x-ai-key'], body: route.request().postDataJSON() };
   return route.fulfill({ json: { text: JSON.stringify({ html: '<p>From opencode.</p>' }) } });
 });
-await openAiBar();
-await page.locator(P + ' details summary').first().click();
-await page.locator(P + ' select[data-ai=provider]').selectOption('opencode');
-await page.waitForFunction(() => /opencode/.test(document.querySelector('.ed-ai').textContent.slice(0, 40)));
-await page.locator(P + ' input[type=password]').fill('oc-test');
-await page.locator(P + ' select[data-ai=mode]').selectOption('after');
-await page.locator(P + ' textarea[data-ai=prompt]').fill('a line');
-await generate();
+await bar(/^AI$/);
+await page.locator(P + ' .ed-textlink', { hasText: 'OpenRouter' }).click();
+await page.locator('.ed-modal select[data-ai=provider]').selectOption('opencode');
+await page.locator('.ed-modal label', { hasText: 'Your opencode key' }).locator('input').fill('oc-test');
+await page.locator('.ed-modal button', { hasText: 'Done' }).click();
+await page.locator(P + ' .ed-textlink', { hasText: 'opencode' }).waitFor();
+await ask('a line'); await tried();
 assert.equal(relayed.key, 'oc-test');
 assert.equal(relayed.body.provider, 'opencode');
 assert.equal(relayed.body.model, 'big-pickle');
-assert.match(await page.locator(P + ' .ed-ai-render').textContent(), /From opencode/);
-await page.locator(P + ' details summary').first().click().catch(() => {});
+assert.match(await page.locator('.ed-try').textContent(), /From opencode/);
+await page.keyboard.press('Escape');
+assert.equal(await page.locator('.ed-try').count(), 0, 'Esc discards it');
 await page.evaluate(() => { const s = JSON.parse(localStorage['ed-ai']); s.provider = 'openrouter'; localStorage['ed-ai'] = JSON.stringify(s); });
-await page.locator(P + ' button', { hasText: 'Close' }).click();
 console.log('opencode through the relay ok');
 
 // A new page from a blank canvas (EDITOR.newPages): created, opened, built with AI, saved.
@@ -261,23 +257,20 @@ await page.locator('.ed-modal button', { hasText: 'Apply' }).click();
 await opened; await ready();
 assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /<main data-e="i1" data-e-list="" data-e-canvas=""><\/main>/, 'blank canvas committed');
 assert.equal(await page.locator('footer').count(), 1, 'shared footer came along');
+// The empty canvas offers whole pages to start from, sections, and AI.
 await page.locator('[data-e-canvas]').click();
-assert.equal(await page.locator(P + ' select[data-ai=mode]').inputValue(), 'in', 'clicking the empty canvas builds inside it');
-await page.locator(P + ' textarea[data-ai=prompt]').fill('INSIDE: a hero');
-await generate();
-await apply();
-await page.waitForFunction(() => /Built inside/.test(document.querySelector('[data-e-canvas]').textContent));
-assert.equal(await page.locator(P + ' .ed-ai-target').textContent(), '<main> page canvas', 'target label no longer says empty');
-// A starter kit, no AI: loaded into the preview, applied, and its lists work like any other.
-await page.locator(P + ' textarea[data-ai=prompt]').fill('');
-await page.locator(P + ' [data-kit=studio]').click();
-await apply();
+await page.locator('.ed-pick', { hasText: 'Studio' }).click();
 await page.waitForFunction(() => /Selected work/.test(document.querySelector('[data-e-canvas]').textContent));
 assert.equal(await page.locator('[data-e-canvas] ul[data-e-list] > li[data-e]').count(), 3, 'kit list items are keyed');
+await undoOnce();
+await page.locator('[data-e-canvas]').click();
+await page.locator('.ed-pick', { hasText: 'Describe it to AI' }).click();
+await ask('INSIDE: a hero'); await tried(); await keep();
+await page.waitForFunction(() => /Built inside/.test(document.querySelector('[data-e-canvas]').textContent));
 const saved = page.waitForEvent('load', { timeout: 60000 });
 await page.locator('.ed-bar button', { hasText: /^Save/ }).click();
 await saved;
-assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /Built inside.*Selected work/s, 'canvas content and kit saved');
+assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /Built inside/, 'canvas content saved');
 fs.rmSync(SITE + 'canvas-test.html');
 console.log('new page from blank canvas ok');
 

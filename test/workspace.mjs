@@ -1,7 +1,7 @@
 /**
- * The wide-screen workspace in a real browser: page in the middle, pages / layers / blocks on the left,
+ * The workspace in a real browser, on a computer, tablet and phone: page in the middle, pages / layers / blocks on the left,
  * properties on the right. Sections, tools, dragging, forms, AI on the selection, new pages, save.
- * Same set-up as test/browser.mjs (which covers the one-bar layout of narrow windows).
+ * Same set-up as test/browser.mjs (which edits in the page itself, as on a site that forbids frames).
  *   BASE=http://localhost:8787 node test/workspace.mjs
  */
 import { chromium } from 'playwright-core';
@@ -47,6 +47,10 @@ const drag = async (from, to, fx, fy, tx, ty) => {
 };
 
 await page.goto(BASE + '/'); await ready();
+await page.locator('.ed-welcome button', { hasText: 'Open the guide' }).click();
+await page.locator('.ed-drawer summary', { hasText: 'Let AI do it' }).click();
+await page.locator('.ed-drawer button', { hasText: 'Close' }).click();
+assert.equal(await page.locator('.ed-welcome').count(), 0, 'the welcome shows once');
 await f.locator('main h1').click();
 assert.equal(await f.locator('.ed-item').isVisible(), true);
 await shot('workspace');
@@ -61,9 +65,9 @@ assert.equal(await f.locator('main > section').nth(1).locator('[data-e-box]').co
 await page.locator('.ed-askai textarea').fill('three facts');
 reply = { html: '<h2>Filled by AI</h2><p>One fact.</p><script>alert(1)</script>' };
 await page.locator('.ed-askai .ed-btn').click();
-await page.locator('.ed-ai input[type=password]').fill('k');
-await page.locator('.ed-ai button', { hasText: 'Generate' }).click();
-const apply = async () => { await page.locator('.ed-ai .ed-ai-render').waitFor(); await page.locator('.ed-ai button', { hasText: /^Apply$/ }).click(); await page.locator('.ed-ai button', { hasText: 'Close' }).click(); };
+await page.locator('.ed-modal input[type=password]').fill('k');     // asked for once
+await page.locator('.ed-modal button', { hasText: 'Connect and go' }).click();
+const apply = () => page.locator('.ed-askai button', { hasText: /^Keep$/ }).click();
 await apply();
 const filled = f.locator('h2', { hasText: 'Filled by AI' });
 assert.match(asked, /three facts/); assert.equal(await filled.count(), 1); assert.equal(await f.locator('[data-e-box] script').count(), 0);
@@ -158,5 +162,22 @@ assert.equal(await f.locator('.ed-item').isVisible(), false, 'nothing selected, 
 await f.locator('[data-e-canvas]').click(); await pick('Empty section');
 assert.equal(await f.locator('main > section').count(), 1);
 console.log('new page ok');
+
+// Narrow windows: the same editor, with its panels opened from a tab bar.
+for (const [width, height] of [[820, 1100], [390, 844]]) {
+  await page.setViewportSize({ width, height });
+  await page.goto(BASE + '/'); await ready();
+  const nav = t => page.locator('.ed-nav button', { hasText: t }).click();
+  for (const t of ['Pages', 'Layers', 'Add']) { await nav(t); assert.equal(await page.locator('.ed-left').isVisible(), true); }
+  await page.locator('.ed-sheet-x').click();
+  assert.equal(await page.locator('.ed-left').isVisible() || await page.locator('.ed-right').isVisible(), false);
+  await f.locator('main h1').click();
+  await nav('Edit'); assert.match(await page.locator('.ed-crumbs').textContent(), /Heading/);
+  assert.equal(await page.locator('.ed-seg button', { hasText: 'All screens' }).getAttribute('aria-pressed'), 'true');
+  await nav('Ask AI'); assert.equal(await page.locator('.ed-askai textarea').evaluate(n => n === document.activeElement), true);
+  await shot('narrow-' + width);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'nothing sticks out');
+}
+console.log('tablet and phone ok');
 assert.deepEqual(errors, []);
 await browser.close();
