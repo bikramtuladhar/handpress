@@ -275,6 +275,9 @@ Handpress to use your ChatGPT plan on OpenAI's own page, and the panel says when
 `~/.handpress/chatgpt.json`. Only the browser you signed in with can use it, and the commands Codex runs cannot see it.
 **Codex's own sign-in** is there as well.
 
+**Continue with ChatGPT** is new and has not yet been confirmed with a paid ChatGPT plan. If it fails, use **Codex's own
+sign-in**.
+
 opencode works without an account. **Continue with opencode** signs in to your opencode account, for the models paid from
 your balance or Go plan; they are marked in the list, and a free one stays the default.
 
