@@ -1,7 +1,7 @@
 /**
  * The three tools the Agent panel can work with, each its maker's own program, unmodified, in the Linux
- * that runs in this browser. None of them uses an API key: Claude Code and Codex sign in to the owner's
- * own plan, and opencode offers free models without an account.
+ * that runs in this browser. The owner signs in to Claude Code on its own screen, in any way it offers, and to
+ * Codex with their own ChatGPT plan; opencode offers free models without an account.
  *
  * ask() runs one request; with talk it can only read. What the tool does on the way goes to on.step, what it says to on.said, on.session is the chat's own name in the
  * tool, on.touched means that files may have changed, and it ends with { answer, bad, gone }. gone: the tool no longer has this chat, so it must be told again.
@@ -33,10 +33,10 @@ export function makeTools({ conf, spawn, run }) {
   const hush = t => { if (t.looking) { t.looking.stop = true; t.looking.proc?.kill('SIGTERM'); } };
 
   const claude = {
-    id: 'claude', name: 'Claude Code', by: 'Claude', plan: 'Your Claude subscription', size: 165,
+    id: 'claude', name: 'Claude Code', by: 'Claude', maker: 'Anthropic', plan: 'Your own Claude account', size: 165,
     version: '2.1.358', bytes: 165077512, url: v => `${NPM}@anthropic-ai/claude-code-linux-arm64-musl/-/claude-code-linux-arm64-musl-${v}.tgz`,
     strip: 1, main: 'claude', take: { 'package/claude': 'a2230d0f55f27861ab333ed08f6ca78b995e67e7834e4de0f19c07c3f909ae96' },
-    signIn: 'code', how: 'You can read, search, edit and write files. You have no shell.',
+    signIn: 'own', legal: 'https://code.claude.com/docs/en/legal-and-compliance', how: 'You can read, search, edit and write files. You have no shell.',
     env: t => ({ PATH: `${bin(t)}:/usr/bin:/bin`, HOME, CLAUDE_CONFIG_DIR: HOME + '/.claude', LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       ...(conf.test ? { ANTHROPIC_BASE_URL: conf.test.api, ANTHROPIC_API_KEY: 'pretend' } : {}) }),
     async signedIn() {
@@ -47,11 +47,25 @@ export function makeTools({ conf, spawn, run }) {
       }
       throw new Error('Claude Code did not say whether you are signed in. ' + r.out.slice(-200));
     },
-    signOut() { return run('claude', ['auth', 'logout'], { env: this.vars }); },
+    // Its own sign-in screen, as it ships. It gets no tools there: it is only for signing in.
+    // Remote Control is off: nothing here is to be driven from another device.
+    login: ['/login', '--settings', '{"disableRemoteControl":true}', '--setting-sources', 'user', '--strict-mcp-config', '--tools', ''],
+    // Changes when a sign-in was stored, whichever way was chosen. Only dates, sizes and a count: Handpress does not read the sign-in itself.
+    async mark() { return (await run('sh', ['-c', 'cd "$CLAUDE_CONFIG_DIR" && { stat -c "%n %Y %s" .credentials.json settings.json; grep -cE "primaryApiKey|accountUuid" .claude.json; } 2>/dev/null'], { env: this.vars })).stdout; },
+    // Claude Code's own settings file, where its set-up for cloud providers writes, too.
+    async setEnv(env) {
+      const old = parsed((await run('sh', ['-c', 'cat "$CLAUDE_CONFIG_DIR/settings.json" 2>/dev/null'], { env: this.vars })).stdout) || {};
+      if (env) old.env = env; else delete old.env;
+      const p = await spawn('sh', ['-c', 'umask 077; cat > "$CLAUDE_CONFIG_DIR/settings.new" && mv "$CLAUDE_CONFIG_DIR/settings.new" "$CLAUDE_CONFIG_DIR/settings.json"'], { pty: false, env: this.vars });
+      p.stdout.cancel(); p.stderr.cancel();
+      const w = p.stdin.getWriter(); await w.write(bytes.encode(JSON.stringify(old, null, 2))); await w.close();
+      if ((await p.ended).code) throw new Error('Claude Code’s settings could not be written.');
+    },
+    async signOut() { await run('claude', ['auth', 'logout'], { env: this.vars }); await this.setEnv(null); },
     forget(id) { return run('sh', ['-c', `rm -f ${HOME}/.claude/projects/*/${id}.jsonl`]); },
     async list() {
       let got = null;
-      await look(this, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', ''],
+      await look(this, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', 'user'],
         JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n', l => { got = parsed(l)?.response?.response?.models || got; });
       return (got || []).filter(m => m.value).map(m => ({ id: m.value === 'default' ? '' : m.value, name: m.value === 'default' ? 'Default' : m.displayName || m.value, about: String(m.description || '').replace(/ · \$.*$/, '') }));
     },
@@ -60,7 +74,7 @@ export function makeTools({ conf, spawn, run }) {
       const STEP = { Read: 'Reading', Edit: 'Changing', Write: 'Writing', Glob: 'Looking for files', Grep: 'Searching the site' }, edits = new Set(), may = talk ? 'Read,Glob,Grep' : 'Read,Edit,Write,Glob,Grep';
       let answer = '', bad = '', saying = '';
       const end = await follow(me, 'claude', ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
-        '--strict-mcp-config', '--setting-sources', '', '--settings', '{"cleanupPeriodDays":3650}', '--append-system-prompt', rules,
+        '--strict-mcp-config', '--setting-sources', 'user', '--settings', '{"cleanupPeriodDays":3650,"disableRemoteControl":true}', '--append-system-prompt', rules,
         '--tools', may, '--allowedTools', may, ...(talk ? ['--include-partial-messages'] : []), ...(model ? ['--model', model] : []), '--disallowedTools', 'Read(//data/**),Edit(//data/**),Read(//proc/**),Read(//home/**),Read(//root/**)',
         ...(session ? ['--resume', session] : [])], { env: this.vars }, prompt, l => {
         const e = parsed(l); if (!e) return;
@@ -84,7 +98,7 @@ export function makeTools({ conf, spawn, run }) {
   // Codex works with shell commands. Its own sandbox (bwrap) runs them: they see the site's copy and the system's
   // programs, not the sign-in, and have no network.
   const codex = {
-    id: 'codex', name: 'Codex', by: 'Codex', plan: 'Your ChatGPT plan', size: 166,
+    id: 'codex', name: 'Codex', by: 'Codex', maker: 'OpenAI', plan: 'Your ChatGPT plan', size: 166,
     version: '0.180.0', bytes: 165824016, url: v => `${NPM}@openai/codex/-/codex-${v}-linux-arm64.tgz`,
     strip: 3, main: 'bin/codex', take: Object.fromEntries(Object.entries({
       'bin/codex': 'd18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e',
@@ -93,7 +107,7 @@ export function makeTools({ conf, spawn, run }) {
       'codex-path/rg': 'f2d163ba909715818890c754b4faef6cff0d67025b503577a4700f8177b8dc12',
       'codex-package.json': '21fb18a7cbf41ac1d35cd1c61b31ad48609dfef162685ed3f490a407c04d6bb9'
     }).map(([f, sum]) => ['package/vendor/aarch64-unknown-linux-musl/' + f, sum])),
-    signIn: 'device', how: 'You can read, search and edit files, also with a shell that has the usual small Linux tools and rg. It has no network, and no npm, node or git.',
+    signIn: 'device', legal: 'https://openai.com/policies/terms-of-use/', how: 'You can read, search and edit files, also with a shell that has the usual small Linux tools and rg. It has no network, and no npm, node or git.',
     env: t => ({ PATH: `${bin(t)}/bin:${bin(t)}/codex-path:/usr/bin:/bin`, HOME, CODEX_HOME: HOME + '/.codex', LANG: 'C.UTF-8', ...(conf.test ? { PRETEND_KEY: 'pretend' } : {}) }),
     async prepare() {
       const toml = `default_permissions = "site"
@@ -154,10 +168,12 @@ shell_snapshot = false
   const api = `http://127.0.0.1:${PORT}`, JSON_BODY = ['--header', 'Content-Type: application/json'];
   const LEARNS = /pickle|nemotron|mimo|muse|tidepool|iceman|flint/;      // as its terms say, December 2026
   const opencode = {
-    id: 'opencode', name: 'opencode', by: 'opencode', plan: 'Free models, no account', size: 78,
+    id: 'opencode', name: 'opencode', by: 'opencode', maker: 'opencode', plan: 'Free models, no account', size: 78,
     version: '1.19.6', bytes: 77882144, url: v => `${NPM}opencode-linux-arm64-musl/-/opencode-linux-arm64-musl-${v}.tgz`,
     strip: 2, main: 'opencode', take: { 'package/bin/opencode': 'd906a85a0c0a9a99b4f9c486b32f23137d2e2472bb02530b8560d00b2c873fe9' }, libs: ['/libgcc.apk', '/libstdc++.apk'],
-    signIn: null, how: 'You can read, search, edit and write files. You have no shell.',
+    signIn: null, legal: 'https://opencode.ai/legal/terms-of-service', how: 'You can read, search, edit and write files. You have no shell.',
+    // shown once, before it is downloaded
+    notice: ['opencode’s terms allow only your own, internal use: not work for, or for the benefit of, someone else.', 'If this site belongs to a client or anyone else, choose another tool, or ask opencode for written approval first.'],
     caution: 'Those marked “may learn from you” can keep what they are sent and use it to improve. Free models come and go: if one stops working, choose another.',
     terms: 'https://opencode.ai/docs/zen/#privacy',
     env: t => ({ PATH: `${bin(t)}:/usr/bin:/bin`, LD_LIBRARY_PATH: `${bin(t)}/usr/lib`, HOME, LANG: 'C.UTF-8', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1',

@@ -91,7 +91,7 @@ two Agent clips the answers are scripted. Jump to: [Edit](#edit-the-page) · [St
 
 | | |
 |---|---|
-| **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser. No API keys. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel, or choose **Chat** there to talk it through first. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
+| **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser, on your own account. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel, or choose **Chat** there to talk it through first. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
 | **Chat** | Talk about the site first: the tool reads it and answers, and cannot change anything. **Make this change** then does what you agreed. |
 | **Your choice of tool and model** | Claude Code on your Claude plan, Codex on your ChatGPT plan, or opencode’s free models. Pick the model from the list each tool offers. |
 | **It knows where you look** | Each request says which page and sections are on screen and which element is selected, so “make this shorter” is enough. |
@@ -236,13 +236,13 @@ for a header and footer found by selector, one per page.
 ## The agent
 
 Optional, Worker only. All of Handpress's AI runs here: the real command-line tool of your choice, inside
-your browser, in a small Linux ([unkernel](https://www.npmjs.com/package/unkernel)). No API key, no server,
+your browser, in a small Linux ([unkernel](https://www.npmjs.com/package/unkernel)). No server in between,
 no build job. Only `AGENT_OWNER` sees it, because a personal plan is not for serving other people; other
 editors, and sites on the PHP back end, have the editor without AI.
 
 | | Runs on | Download, once | Speed |
 |---|---|---|---|
-| [Claude Code](https://code.claude.com) | Your Claude subscription | 165 MB | Starts in seconds |
+| [Claude Code](https://code.claude.com) | Your own Claude account, in any way Claude Code can sign in | 165 MB | Starts in seconds |
 | [Codex](https://openai.com/codex) | Your ChatGPT plan | 166 MB | Starts in seconds |
 | [opencode](https://opencode.ai) | Its free models, no account | 78 MB | Up to a minute to start after each page load, then slower than the others |
 
@@ -255,15 +255,40 @@ editors, and sites on the PHP back end, have the editor without AI.
    tool at any time under **Works with**; a chat goes on where it was.
 
 The helper answers only on that computer (`127.0.0.1:4117`), and only the sites it was installed for may show it.
+It works on that same computer only. No other device, on your network or outside it, can reach it, and there is no
+option to open it up; Claude Code's own Remote Control is switched off in it, too.
 When there is a newer version, the panel offers **Update**: it is downloaded from this repository, tried, and only
 then used. `agent status` says whether it runs, `agent uninstall` removes it. All of it is in
 `~/.handpress/agent` and one file in `~/Library/LaunchAgents`.
+
+You sign in to Claude Code on **its own sign-in screen**, which the panel shows in a small terminal: a Claude
+subscription, an Anthropic Console account, Amazon Bedrock or Google Cloud. **API key and other ways** has an
+Anthropic API key, Microsoft Foundry, and a place for Google Cloud's key file. There is no `aws`, `gcloud` or `az` program
+in there, so cloud providers need a key, not a login through those. If your company has its own gateway for Claude
+Code, name it when you start or install the helper: `--allow=gateway.example.com`. Codex signs in with your ChatGPT plan.
+
+### Whose programs, whose terms
+
+Handpress is an independent open-source project. It is not made, endorsed or supported by Anthropic, OpenAI or
+opencode. It contains none of their programs: your browser downloads each one from npm, as its maker published it,
+checks it, and runs it unmodified. You use it under its maker's terms
+([Claude Code](https://code.claude.com/docs/en/legal-and-compliance),
+[OpenAI](https://openai.com/policies/terms-of-use/), [opencode](https://opencode.ai/legal/terms-of-service)):
+
+- Use only your own account, and do not let others work through it. Do not use more accounts to get around a limit.
+- Every request starts with your own click or Enter. Nothing runs on a timer or while you are away.
+- Sign-ins happen in the tool itself, which keeps them in this browser. Handpress does not read or send them, and never
+  pretends to be the tool. An API key you type under **API key and other ways** goes into Claude Code's own settings only.
+- AI can be wrong. Check the result before you save it, above all where it is about law, health, money or a person.
+- The makers decide who may use their tools and may change their rules. These notes are not legal advice.
+- opencode's terms allow only your own internal use, not work for someone else. For a client's site, choose another
+  tool or ask opencode for written approval first. The panel says so before the first use.
 
 The panel has two modes. **Change the site** edits a copy, and you see the result before saving it. **Chat** is a
 conversation: the tool reads the site and answers, cannot write anything, and you can go on editing meanwhile.
 **Make this change** then does what you talked about. Both are the same chat, so you can switch at any time.
 
-Under **Model** you choose from what the tool itself offers: Claude Code lists the models of your plan, Codex its
+Under **Model** you choose from what the tool itself offers: Claude Code lists the models of your account, Codex its
 own catalogue, opencode its free ones. **Default** leaves the choice to the tool.
 
 opencode's free models come from several companies. By default it uses one that, by
@@ -285,9 +310,11 @@ their keys, and a shared component changed on one page is copied to the others.
 
 What keeps it safe:
 
-- The helper listens on `127.0.0.1` only, lets only the site you named show it, and connects only to
-  Anthropic (`api.anthropic.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`), OpenAI
-  (`auth.openai.com`, `chatgpt.com`) and `opencode.ai`, port 443. The traffic is encrypted from the tool to
+- The helper listens on `127.0.0.1` only, turns away anything that does not come from the same computer, lets only
+  the site you named show it, and connects only to
+  Anthropic (`api.anthropic.com`, `claude.ai`, `claude.com`, `platform.claude.com`, `sso.claude.com`,
+  `console.anthropic.com`), OpenAI (`auth.openai.com`, `chatgpt.com`), `opencode.ai`, and the cloud providers Claude
+  Code can use (Amazon Bedrock, Google Cloud's `aiplatform`, Microsoft Foundry, and their sign-in addresses), port 443. The traffic is encrypted from the tool to
   its maker; the helper cannot read it.
 - Your sign-in stays in this browser, under the helper's address. Your website cannot read it.
 - Claude Code and opencode can read, search, edit and write files in the copy, and have no shell. Codex works
@@ -353,7 +380,7 @@ npm run example     # the sample bakery site on wrangler dev
 npm run demo:build  # regenerate demo/ from the example
 ```
 
-`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API; `test/service.mjs` installs, updates and removes the helper on a Mac under a test name. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
+`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API; `test/signin.mjs` opens Claude Code's own sign-in screen, signs nobody in, and checks that no other device can reach the helper; `test/service.mjs` installs, updates and removes the helper on a Mac under a test name. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
 `npm run test:browser` drives the example in a real browser, in the layout for sites that forbid frames — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks

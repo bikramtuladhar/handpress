@@ -123,7 +123,7 @@ that become real keys. `fonts` (`[name, css]`) and `attributes` (`[attribute, la
 the Design panel) are optional.
 
 `ai` is for the owner's AI: `context` is brand-voice guidance and `actions` are extra quick actions for
-rewriting. There are no API keys to set: see `AGENT_OWNER` below.
+rewriting. The site needs no AI keys: see `AGENT_OWNER` below.
 
 Pages generated from others (translations) go in `textPages` as well as `pages`: words only, and the
 site's build must read edited words back before regenerating.

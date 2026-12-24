@@ -95,8 +95,10 @@ try {
   const connect = page.locator('.ed-agent button', { hasText: 'Connect' });
   await Promise.race([connect.waitFor().then(() => connect.click()), vm.locator('main').waitFor()]).catch(() => {});
   const pick = vm.locator('.list .open', { hasText: NAME }), work = vm.getByText('Its edits show on the page');
-  await pick.or(work).first().waitFor({ timeout: 40000 }); await shot('start');
+  const mine = vm.getByRole('button', { name: 'This is for my own use' });
+  await pick.or(work).or(mine).first().waitFor({ timeout: 40000 }); await shot('start');
   if (await pick.isVisible()) await pick.click();                       // the first time: which tool
+  if (TOOL === 'opencode') { await mine.or(work).first().waitFor(); if (await mine.isVisible()) { assert.match(await vm.locator('main').innerText(), /own, internal use[^]*someone else/); await shot('notice'); await mine.click(); } }
   await work.waitFor({ timeout: +process.env.FIRST || 200000 }); say('started');
   const view = page.frameLocator('.ed-agent-view').last();
   await view.locator('[data-ed-now]').first().waitFor({ timeout: 90000 }); await shot('live'); say('seen live');

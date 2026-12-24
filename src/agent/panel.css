@@ -37,3 +37,5 @@ h2{margin:0;font-size:15px}
 .code strong{font:600 22px/1.4 ui-monospace,monospace;letter-spacing:.06em}
 .modes{display:flex;border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}.modes button{flex:1;border-color:transparent;padding:6px 8px}.modes [aria-pressed=true]{background:#e8f1fc;color:#0a4f9a;font-weight:600}
 .news{align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:#f3f6fa;font-size:13px}.news span{flex:1;min-width:0}
+.term{background:#1e1e1e;border-radius:8px;padding:8px;overflow:hidden;min-width:0}.term:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+.way{display:grid;gap:8px;justify-items:start;border-top:1px solid var(--line);padding-top:12px}.way label{width:100%}input[type=password]{font:inherit;font-weight:400;width:100%;padding:8px;border:1px solid var(--line);border-radius:6px}

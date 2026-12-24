@@ -22,7 +22,7 @@ const usage = () => {
 handpress keys "<glob>" [--global "header, footer"]
 handpress components "<glob>" [--sync] [--from page.html]
 handpress agent install <https://your-site> | status | uninstall
-handpress agent <https://your-site> [another address]
+handpress agent <https://your-site> [another address] [--allow=<your company's gateway for Claude Code>]
 handpress blank <page.html> [--title "My site"] [--kit ${kits().map(k => k.id).join('|')}]`);
   process.exit(1);
 };
@@ -127,13 +127,13 @@ a { color: var(--accent); }
 `));
   console.log('wrote', dest, '\nNext: list it under pages (or set newPages: true), sign in, and click the empty canvas.');
 } else if (command === 'agent') {
-  const [what, ...more] = rest, sites = rest.filter(a => !a.startsWith('--'));
+  const [what, ...more] = rest, sites = rest.filter(a => !a.startsWith('--')), allow = rest.filter(a => a.startsWith('--allow=')).map(a => new URL('https://' + a.slice(8).replace(/^https:\/\//, '')).hostname);
   const plain = e => e.code === 'ERR_INVALID_URL' || /Invalid URL/.test(e.message) ? 'That is not a web address. Example: https://example.com' : e.message;
   const { service, serviceAt, check } = await import('../src/agent/service.mjs');
   try {
     if (what === 'install') {                          // starts by itself from now on (Mac)
-      if (!more.length) usage();
-      const r = await service().install(more);
+      if (!sites[1]) usage();
+      const r = await service().install(sites.slice(1), console.log, allow);
       console.log(`Handpress ${r.version} is running, and starts by itself when you log in.\nIt serves ${r.sites.join(' and ')}. Open the Agent panel there, in Chrome or Edge on this computer.\nYou can close this window. New versions: press Update in the panel. To remove it: the same command with "uninstall" in place of "install" and the address.`);
     } else if (what === 'status') {
       const r = await service().status();
@@ -146,7 +146,7 @@ a { color: var(--accent); }
     else {
       if (!sites.length) usage();
       const { relay, PORT } = await import('../src/agent/relay.mjs');
-      const { origins } = await relay({ sites }).catch(async e => {
+      const { origins } = await relay({ sites, allow }).catch(async e => {
         if (e.code !== 'EADDRINUSE') throw e;
         throw new Error((await service().running())?.service ? 'It is already running by itself in the background. Nothing to do: open the Agent panel.' : `Port ${PORT} is in use. It is probably already running in another window.`);
       });
