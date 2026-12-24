@@ -40,7 +40,7 @@ anything to check. Plain text only, no Markdown.`;
 const text = new TextDecoder(), bytes = new TextEncoder();
 const main = document.getElementById('main');
 let vm = null, home = '', job = null, ctx = { selection: null, unsaved: 0 }, waiting = {};
-let work = new MemoryFs(), base = new Map(), session = '', result = null, wanted = '';
+let work = new MemoryFs(), base = new Map(), result = null, wanted = '';
 let draftText = '', asked = '';
 
 /* ---------------------------------------------------------------- the editor around this frame */
@@ -74,6 +74,47 @@ const show = (kids, as = null) => { view = as; main.replaceChildren(...[kids].fl
 const badge = t => tell('badge', { text: t });
 const pretty = p => p.startsWith(conf.dir) ? p.slice(conf.dir.length) : p;
 const failed = (e, again) => { badge('stopped'); show([h('p', { className: 'err', role: 'alert' }, e.message || String(e)), h('p', { className: 'acts' }, [h('button', { className: 'main', onclick: again }, 'Try again')])]); };
+
+/* ---------------------------------------------------------------- the chats, kept in this browser */
+// A chat: { id, title, at, session, turns: [{ ask, said, at, end }] }. What Claude itself remembers of it is
+// the session on Linux's disk; this is what the owner reads, and what Claude is told if the session is gone.
+const END = { open: 'Not saved yet', saved: 'Saved', discarded: 'Discarded', stopped: 'Stopped', failed: 'Did not finish', lost: 'Not saved: the page was closed first' };
+let chats = [], chat = null;
+try { chats = JSON.parse(localStorage.getItem('chats')) || []; } catch { /* none, or storage is off */ }
+for (const c of chats) for (const t of c.turns) t.end = t.end === 'saving' ? 'saved' : t.end === 'open' || t.end === 'working' ? 'lost' : t.end;
+try { chat = chats.find(c => c.id === localStorage.getItem('chat')) || null; } catch { /* storage is off */ }
+function keepChats() {
+  chats.sort((a, b) => b.at - a.at).splice(60);
+  try { chat ? localStorage.setItem('chat', chat.id) : localStorage.removeItem('chat'); } catch { return; }
+  for (;;) try { return localStorage.setItem('chats', JSON.stringify(chats)); } catch { if (chats.length < 2) return; chats.pop(); }   // full: the oldest goes
+}
+function turn(prompt) {
+  if (!chat) chats.push(chat = { id: crypto.randomUUID(), title: prompt.split('\n')[0].slice(0, 90), session: '', turns: [] });
+  const t = { ask: prompt, said: '', at: Date.now(), end: 'working' };
+  chat.turns.push(t); chat.at = t.at; keepChats();
+  return t;
+}
+const settle = (from, to) => { for (const t of chat?.turns || []) if (t.end === from) t.end = to; keepChats(); };
+const when = at => { const d = new Date(at), today = d.toDateString() === new Date().toDateString(); return (today ? 'Today' : d.toLocaleDateString([], { day: 'numeric', month: 'short' })) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+const thread = () => chat && h('div', { className: 'chat', role: 'log' }, chat.turns.map(t => h('div', { className: 'turn' }, [h('p', { className: 'ask' }, t.ask),
+  t.said && h('p', { className: 'said' }, t.said), h('p', { className: 'note' }, [when(t.at), END[t.end]].filter(Boolean).join(' · '))])));
+const toLast = () => main.querySelector('.turn:last-child')?.scrollIntoView({ block: 'start' });
+const heading = () => h('p', { className: 'acts chats' }, [chat && h('button', { onclick: () => { chat = null; keepChats(); compose(); } }, 'New chat'),
+  chats.length ? h('button', { onclick: listChats }, 'Earlier chats') : null]);
+function listChats() {
+  show([h('p', { className: 'acts' }, [h('button', { onclick: () => compose() }, 'Back')]), h('h2', {}, 'Earlier chats'),
+    h('ul', { className: 'list' }, chats.map(c => {
+      const drop = h('button', { 'aria-label': `Delete ${c.title}`, onclick: () => { if (drop.dataset.sure) return forget(c); drop.dataset.sure = 1; drop.textContent = 'Delete for good?'; } }, 'Delete');
+      return h('li', {}, [h('button', { className: 'open', onclick: () => { chat = c; keepChats(); compose(); } }, [h('b', {}, c.title), h('span', { className: 'note' }, `${when(c.at)} · ${c.turns.length} request${c.turns.length > 1 ? 's' : ''}`)]), drop]);
+    })), h('p', { className: 'note' }, 'Chats are kept in this browser only.')]);
+}
+async function forget(c) {
+  chats = chats.filter(x => x !== c);
+  if (chat === c) chat = null;
+  keepChats();
+  chats.length ? listChats() : compose();
+  if (/^[\w-]{8,64}$/.test(c.session)) { await run('sh', ['-c', `rm -f /data/owner/.claude/projects/*/${c.session}.jsonl`]).catch(() => {}); keep(); }     // Claude's own copy, too
+}
 
 /* ---------------------------------------------------------------- Linux and Claude Code */
 const run = async (file, args, o = {}) => {
@@ -165,7 +206,7 @@ function signIn(note) {
     } catch (e) { signIn(e.message); }
   }
 }
-async function signOut() { await run('claude', ['auth', 'logout']); await keep(); session = ''; signIn(); }
+async function signOut() { await run('claude', ['auth', 'logout']); await keep(); signIn(); }
 
 /* ---------------------------------------------------------------- asking */
 let here = null;
@@ -226,9 +267,10 @@ function box(label, hint) {
 function compose(note, kind) {
   badge('');
   result = null;
-  show([note && h('p', { className: kind || '', role: 'status' }, note), box('What should change?', 'e.g. Add a page for the March tour and link it in the menu'),
+  show([heading(), thread(), note && h('p', { className: kind || '', role: 'status' }, note), box(chat ? 'What next?' : 'What should change?', chat ? 'e.g. Do the same on the Music page' : 'e.g. Add a page for the March tour and link it in the menu'),
     h('p', { className: 'note' }, 'Claude works on a copy. You see the result on the page first; nothing is saved until you press Save.'),
     conf.test ? null : h('p', { className: 'note' }, [h('button', { className: 'link', onclick: signOut }, 'Sign out of Claude')])], compose);
+  toLast();
 }
 
 /* ---------------------------------------------------------------- the working copy */
@@ -328,27 +370,33 @@ async function start(prompt, about) {
   asked = again ? asked : prompt.split('\n')[0];
   const steps = h('ul', { className: 'steps' });
   const step = t => { if (steps.lastChild?.textContent !== t) steps.append(h('li', {}, t)); while (steps.children.length > 6) steps.firstChild.remove(); };
+  const now = turn(prompt), before = chat.turns.slice(0, -1);
   const me = job = { stop: false }, at = ctx;                // as it was when Send was pressed
   const stop = h('button', { onclick: () => { me.stop = true; stop.disabled = true; me.proc?.kill('SIGTERM'); } }, 'Stop');
-  show([h('p', { className: 'ask' }, prompt), steps, h('p', { className: 'acts' }, [stop]), h('p', { className: 'note' }, 'Its edits show on the page as they happen. Nothing is saved yet. Keep this browser tab open.')]);
+  show([thread(), steps, h('p', { className: 'acts' }, [stop]), h('p', { className: 'note' }, 'Its edits show on the page as they happen. Nothing is saved yet. Keep this browser tab open.')]);
+  toLast();
   badge('working');
   let answer = '', bad = '';
   try {
-    if (!again) { step('Getting the site’s files'); session = ''; await fill(); }
+    if (!again) { step('Getting the site’s files'); await fill(); }
     if (me.stop) throw 0;
     step('Claude is thinking');
-    const full = `${prompt}\n\n(${where(at, about)})`;
+    const last = before.at(-1), fresh = !again && last ? `\n\n(/work is a new copy of the site as it is now, so read a file again before you change it. Your last changes were ${last.end === 'saved' ? 'saved' : last.end ? 'not saved, so they are not in it' : 'none'}.)` : '';
+    const attempt = async () => {
+    // Claude Code forgot this chat (it clears old ones, or the disk was cleared): tell it what was said
+    const recap = before.length && !chat.session ? 'Earlier in this conversation:\n' + before.slice(-12).map(t => `Owner: ${t.ask}\nYou: ${t.said.slice(0, 1500) || '(no answer)'}`).join('\n').slice(-12000) + '\n\nNow the owner asks:\n' : '';
+    const full = `${recap}${prompt}${fresh}\n\n(${where(at, about)})`;
     const p = me.proc = await vm.spawn('claude', ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
-      '--strict-mcp-config', '--setting-sources', '', '--append-system-prompt', wanted + '\n' + RULES,
+      '--strict-mcp-config', '--setting-sources', '', '--settings', '{"cleanupPeriodDays":3650}', '--append-system-prompt', wanted + '\n' + RULES,
       '--tools', 'Read,Edit,Write,Glob,Grep', '--allowedTools', 'Read,Edit,Write,Glob,Grep', '--disallowedTools', 'Read(//data/**),Edit(//data/**),Read(//proc/**),Read(//home/**),Read(//root/**)',
-      ...(session ? ['--resume', session] : [])], { pty: false, cwd: '/work', env: ENV });
+      ...(chat.session ? ['--resume', chat.session] : [])], { pty: false, cwd: '/work', env: ENV });
     if (me.stop) p.kill('SIGTERM');
     let err = '', buf = '';
     const edits = new Map();
     const errs = p.stderr.pipeTo(new WritableStream({ write(b) { err += text.decode(b); } })).catch(() => {});
     const line = l => {
       let e; try { e = JSON.parse(l); } catch { return; }
-      if (e.session_id) session = e.session_id;
+      if (e.session_id && !/No conversation found/.test(JSON.stringify(e.errors || e.result || ''))) chat.session = e.session_id;
       if (e.type === 'assistant') for (const c of e.message?.content || []) {
         if (c.type === 'tool_use' && /^(Edit|Write)$/.test(c.name)) edits.set(c.id, c.input || {});
         if (c.type === 'tool_use') { const f = String(c.input?.file_path || '').replace(/^\/work\//, ''); step((STEP[c.name] || 'Working') + (f && STEP[c.name] ? ' ' + f : '')); }
@@ -363,9 +411,15 @@ async function start(prompt, about) {
     const w = p.stdin.getWriter(); await w.write(bytes.encode(full)); await w.close();
     const end = await p.ended; await Promise.all([errs, outs]);
     if (buf) line(buf);
+    if (/No conversation found/i.test(err + bad) && chat.session && !me.stop) { chat.session = ''; answer = bad = ''; return attempt(); }
     if (!me.stop && !bad && (end.code !== 0 || !answer)) bad = err.trim().slice(-300) || 'Claude stopped before it finished.';
+    };
+    await attempt();
   } catch (e) { if (e !== 0) bad = e.message || String(e); }
   job = null;
+  now.said = me.stop ? '' : (bad ? '' : answer).slice(0, 8000);
+  now.end = me.stop ? 'stopped' : bad ? 'failed' : '';
+  keepChats();
   if (me.lost) return;
   await keep();
   if (me.stop || bad) {
@@ -383,21 +437,25 @@ function done(answer, note) {
   try { tidy(); } catch (e) { console.error(e); note = 'The shared parts could not be matched up: ' + e.message; }
   const { files, refused } = changed();
   result = { answer, files };
+  const newest = chat.turns.at(-1);
+  if (files.length && !newest.end) { newest.end = 'open'; keepChats(); }
   if (refused.length) note = `Claude also tried to change ${refused.slice(0, 3).join(', ')}. That is not allowed, so it was left as it was.`;
-  if (!files.length) { compose(); main.prepend(h('p', { className: 'said', role: 'status' }, answer)); if (note) main.prepend(h('p', { className: 'err' }, note)); tell('clear'); return; }
+  if (!files.length) { settle('open', 'discarded'); compose(note, 'err'); tell('clear'); return; }
   badge('ready');
   tell('result', { files });
   const line = h('p', { className: 'err', role: 'alert' }, note || '');
   const save = h('button', { className: 'main', onclick: async () => {
     save.disabled = drop.disabled = true; save.textContent = 'Saving…'; line.textContent = '';
-    try { await ask('save', { title: asked }); session = ''; compose('Saved. The site updates in a minute or two.'); }
-    catch (e) { line.textContent = e.message; save.disabled = drop.disabled = false; save.textContent = 'Save'; }
+    settle('open', 'saving');                              // first: the page may reload as soon as it is saved
+    try { await ask('save', { title: asked }); settle('saving', 'saved'); compose('Saved. The site updates in a minute or two.'); }
+    catch (e) { settle('saving', 'open'); line.textContent = e.message; save.disabled = drop.disabled = false; save.textContent = 'Save'; }
   } }, 'Save');
-  const drop = h('button', { onclick: () => { tell('clear'); session = ''; compose('Discarded. Nothing changed.'); } }, 'Discard');
+  const drop = h('button', { onclick: () => { tell('clear'); settle('open', 'discarded'); compose('Discarded. Nothing changed.'); } }, 'Discard');
   const pages = files.filter(f => f.path.endsWith('.html'));
-  show([h('p', { className: 'said', role: 'status' }, answer), h('p', { className: 'acts' }, [save, drop]), line,
+  show([thread(), h('p', { className: 'acts' }, [save, drop]), line,
     h('p', { className: 'note' }, 'The page shows Claude’s version. Save puts it on the live site in one step.'),
     h('details', { open: pages.length > 1 && pages.length < 9 }, [h('summary', {}, `${files.length} changed file${files.length > 1 ? 's' : ''}`), h('ul', { className: 'files' }, files.map(f =>
       h('li', {}, [f.path.endsWith('.html') ? h('button', { className: 'link', onclick: () => tell('show', { path: f.path }) }, pretty(f.path)) : pretty(f.path), f.isNew ? h('span', {}, 'new') : null])))]),
     box('Ask for a change', 'e.g. Make the heading smaller')]);
+  toLast();
 }

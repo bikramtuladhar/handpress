@@ -32,7 +32,7 @@ const SCRIPTS = {
   'Slow one': [['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Any morning.', new_string: 'Any evening.' }], ['Wait'], 'Never'],
   'This text': [['Read', { ...tell.heading, limit: 30 }], 'I looked at it.']
 };
-const results = []; let asked = '';
+const results = []; let asked = '', sent = '';
 const api = http.createServer(async (req, res) => {
   let b = ''; for await (const c of req) b += c;
   const j = b ? JSON.parse(b) : {};
@@ -42,7 +42,7 @@ const api = http.createServer(async (req, res) => {
   for (const m of j.messages) {
     if (m.role !== 'user') continue;
     const s = Object.keys(SCRIPTS).find(k => words(m).includes(k));
-    if (s) { script = SCRIPTS[s]; n = 0; if ((j.tools || []).length) asked = words(m); }
+    if (s) { script = SCRIPTS[s]; n = 0; if ((j.tools || []).length) { asked = words(m); sent = j.messages.map(words).join('\n'); } }
     if (Array.isArray(m.content)) for (const c of m.content) if (c.type === 'tool_result') { n++; results[n - 1] = JSON.stringify(c.content); }
   }
   const step = (j.tools || []).length && script ? script[n] : 'ok';
@@ -126,6 +126,7 @@ await agentBtn(page).click();
 await page.locator('.ed-agent button', { hasText: 'Connect' }).click();
 const vm = page.frameLocator('.ed-agent-frame');
 await vm.locator('textarea').waitFor({ timeout: +process.env.FIRST || 90000 });
+if (await vm.getByRole('button', { name: 'New chat' }).isVisible()) await vm.getByRole('button', { name: 'New chat' }).click();      // left by the last run
 await vm.getByText('Claude also gets your 1 unsaved edit.').waitFor();
 await vm.getByText('Looking at: Home').waitFor();
 await vm.getByText('Selected: Text: Since 2011 Mine.').waitFor();
@@ -200,4 +201,37 @@ assert.equal(await page.locator('.ed-agent-view').count(), 0);
 assert.equal(saves(), before + 1);
 await shot(page, 'agent-4');
 console.log('stop, discard ok');
+
+// the chat is still there after a reload, and Claude remembers it
+const back = async () => { await page.reload(); await status(page, /Click any text/); await agentBtn(page).click(); await vm.locator('textarea').waitFor({ timeout: 30000 }); };
+await back();
+assert.deepEqual(await vm.locator('.turn .ask').allInnerTexts(), ['Change the heading', 'This text', 'Add a page', 'Slow one', 'Change the heading']);
+assert.deepEqual((await vm.locator('.turn .note').allInnerTexts()).map(t => t.split(' · ')[1]), ['Saved', 'Saved', 'Saved', 'Stopped', 'Discarded']);
+await vm.getByText('Added the tour page.').waitFor();
+await shot(page, 'agent-chat');
+await send('This text');
+await vm.locator('.turn', { hasText: 'I looked at it.' }).nth(1).waitFor({ timeout: 20000 });
+assert.match(sent, /Add a page[\s\S]*Added the tour page|Add a page[\s\S]*This text/, 'the same conversation');
+assert.match(asked, /new copy of the site[^)]*not saved/);
+// another chat knows nothing of it
+await vm.getByRole('button', { name: 'New chat' }).click();
+assert.equal(await vm.locator('.turn').count(), 0);
+await send('This text'); await vm.getByText('I looked at it.').waitFor({ timeout: 20000 });
+assert.doesNotMatch(sent, /Add a page/);
+// Claude Code lost it: Claude is told what was said
+const frame = () => page.frames().find(f => /127\.0\.0\.1/.test(f.url()));
+await frame().evaluate(() => { const c = JSON.parse(localStorage.chats); c[0].session = crypto.randomUUID(); localStorage.chats = JSON.stringify(c); });
+await back();
+assert.equal(await vm.locator('.turn').count(), 1, 'the last chat opens');
+await send('This text'); await vm.locator('.turn', { hasText: 'I looked at it.' }).nth(1).waitFor({ timeout: 20000 });
+assert.match(asked, /Earlier in this conversation:\nOwner: This text\nYou: I looked at it\./);
+// the list: open one, delete one
+await vm.getByRole('button', { name: 'Earlier chats' }).click(); await shot(page, 'agent-chats');
+const n = await vm.locator('.list li').count();
+await vm.locator('.list li').first().getByRole('button', { name: 'Delete' }).click();
+await vm.getByText('Delete for good?').click();
+await page.waitForTimeout(200); assert.equal(await vm.locator('.list li').count(), n - 1);
+await vm.locator('.list .open').first().click();
+assert.equal(await vm.locator('.turn').count(), 6);
+console.log('chats kept, resumed, listed, deleted ok');
 await ctx.close(); r.close(); api.close();
