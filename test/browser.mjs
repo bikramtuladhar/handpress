@@ -26,7 +26,7 @@ page.setDefaultTimeout(8000);
 const errors = []; page.on('pageerror', e => errors.push(e.message));
 page.on('dialog', d => d.accept());
 await page.goto(B + '/');
-const ready = () => page.waitForFunction(() => /Click any text|unsaved edit/.test(document.querySelector('.ed-status')?.textContent || ''), null, { timeout: 20000 });
+const ready = () => page.waitForFunction(() => /Click any text|unsaved edit|^Draft:/.test(document.querySelector('.ed-status')?.textContent || ''), null, { timeout: 20000 });
 const saveLabel = () => page.locator('.ed-bar button', { hasText: /^Save/ }).textContent();
 await ready();
 console.log('editor booted from config; editable units:', await page.locator('[contenteditable]').count());
@@ -49,7 +49,7 @@ await page.locator('.ed-drawer button', { hasText: 'Close' }).click();
 await page.locator('[data-markets]').evaluate(el => el.scrollIntoView({ block: 'center' }));
 await page.locator('[data-markets] > li').first().locator('button[title="Remove"]').click();
 assert.equal(await markets(), 2, 'one removed');
-await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
+await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
 assert.equal(await markets(), 3, 'undo put the market back, and the new one is still there');
 console.log('data list handles, live redraw, undo ok');
 
@@ -60,7 +60,7 @@ await page.locator('main > section').nth(1).hover({ position: { x: 3, y: 3 } });
 await page.locator('.ed-item button', { hasText: '+' }).first().click();
 await page.locator('dialog .ed-choice', { hasText: 'Copy of this' }).click();
 assert.equal(await sections(), n0 + 1, 'section copied');
-await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
+await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
 assert.equal(await sections(), n0, 'and undone');
 
 // A click selects the picture in the card; Esc selects the card around it.
@@ -73,11 +73,11 @@ await pickCard();                                       // duplicate a product c
 await page.locator('.ed-item button[title="Duplicate this"]').click();
 await pickCard();                                       // remove the original card, then Undo, then Redo
 await page.locator('.ed-item button[title^="Remove"]').click();
-await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
+await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 1, 'undo brought the card back');
 await page.getByRole('button', { name: 'Redo' }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 0, 'redo removed it again');
-await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
+await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
 assert.match(await page.locator('[data-e="t2"]').textContent(), /Bread, very slowly/, 'draft survived the reloads');
 console.log('undo / redo / reload ok:', await saveLabel());
 await page.getByRole('button', { name: 'Site data' }).click();
@@ -138,7 +138,7 @@ const mode = m => page.locator(P + ` [data-m=${m}]`).click();
 const tried = async () => { try { await page.locator(P + ' button', { hasText: /^Keep$/ }).waitFor({ timeout: 8000 }); } catch { throw new Error('no AI version; the box says: ' + await page.locator(P).allTextContents()); } };
 const ask = async text => { await page.locator(P + ' textarea').fill(text); await page.keyboard.press('Enter'); };
 const keep = () => page.locator(P + ' button', { hasText: /^Keep$/ }).click();
-const undoOnce = async () => { await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready(); };
+const undoOnce = async () => { await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready(); };
 await page.locator('main h1').scrollIntoViewIfNeeded();
 await bar(/^AI$/);
 await ask('a short line about fresh bread');              // no key yet: the settings open first, once
@@ -250,12 +250,13 @@ console.log('opencode through the relay ok');
 
 // A new page from a blank canvas (EDITOR.newPages): created, opened, built with AI, saved.
 fs.rmSync(SITE + 'canvas-test.html', { force: true });
-const opened = page.waitForURL(/\/canvas-test/, { timeout: 60000 });
+const opened = page.waitForURL(/page=canvas-test/, { timeout: 60000 });
 await page.locator('.ed-bar button', { hasText: 'New page' }).click();
 await page.locator('.ed-modal input').fill('Canvas test');
-await page.locator('.ed-modal button', { hasText: 'Apply' }).click();
+await page.locator('.ed-modal button', { hasText: 'Make a draft' }).click();
 await opened; await ready();
-assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /<main data-e="i1" data-e-list="" data-e-canvas=""><\/main>/, 'blank canvas committed');
+assert.equal(fs.existsSync(SITE + 'canvas-test.html'), false, 'a draft: nothing is published');
+assert.equal(await page.locator('main[data-e-canvas]').count(), 1);
 assert.equal(await page.locator('footer').count(), 1, 'shared footer came along');
 // The empty canvas offers whole pages to start from, sections, and AI.
 await page.locator('[data-e-canvas]').click();
@@ -269,6 +270,7 @@ await ask('INSIDE: a hero'); await tried(); await keep();
 await page.waitForFunction(() => /Built inside/.test(document.querySelector('[data-e-canvas]').textContent));
 const saved = page.waitForEvent('load', { timeout: 60000 });
 await page.locator('.ed-bar button', { hasText: /^Save/ }).click();
+await page.locator('.ed-modal button', { hasText: 'Publish' }).click();
 await saved;
 assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /Built inside/, 'canvas content saved');
 fs.rmSync(SITE + 'canvas-test.html');

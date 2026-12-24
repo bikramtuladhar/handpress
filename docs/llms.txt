@@ -77,7 +77,7 @@ stored in localStorage encrypted with a non-extractable AES-GCM key kept in Inde
 only to that provider. Generated HTML is sanitized and committed as an ordinary op (after | in |
 replace | text), so it undoes, drafts and saves like any typed change.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
-admin.html; a file sent without a sha must not exist). "New page" copies the head and global blocks
+admin.html; a file sent without a sha must not exist). With the Worker, a new page is a draft in the browser (shown by GET /api/draft) until Save publishes it; PHP commits it at once. "New page" copies the head and global blocks
 around <main data-e-canvas>, an empty canvas filled with the AI, sections or a starter kit (STARTERS in
 editor.js: landing, studio, bakery). `handpress blank page.html [--kit landing|studio|bakery]` writes a
 canvas page, empty or pre-filled with that kit, to start a site from nothing. The keying script keys a

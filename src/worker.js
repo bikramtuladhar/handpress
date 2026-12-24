@@ -11,6 +11,7 @@
  *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
  *   /api/agent              files for the owner's coding agent, and its save (see agent.js)
  *   /api/publish, /api/history   how a deploy is going, earlier versions, going back (see history.js)
+ *   GET  /api/draft?page=   shows a page that is still a draft in this browser (see draft.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
@@ -19,6 +20,7 @@ import { signSession, readSession, isAdmin, site, isEditable, isPage, checkFile,
 import { aiInfo, aiModels, aiAsk } from './ai.js';
 import { agent, isOwner } from './agent.js';
 import { history, publishing } from './history.js';
+import { draftPage } from './draft.js';
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -52,7 +54,8 @@ async function api(req, env, url) {
   // CSRF: the cookie is SameSite=Strict, and writes must be JSON, which a cross-site form cannot send.
   if (req.method === 'POST' && !String(req.headers.get('content-type')).startsWith('application/json')) throw fail(415, 'JSON only');
 
-  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', ai: aiInfo(env), history: true });
+  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', ai: aiInfo(env), history: true, drafts: true });
+  if (route === 'GET /api/draft') return draftPage();
 
   if (route === 'POST /api/login') {
     const { credential } = await req.json();

@@ -156,7 +156,7 @@ console.log('form and save ok');
 // a new page
 const name = 'W' + Date.now().toString(36);
 await tab('Pages'); await page.locator('.ed-left button', { hasText: 'New page' }).click();
-await page.locator('.ed-modal input').fill(name); await page.locator('.ed-modal button', { hasText: 'Apply' }).click();
+await page.locator('.ed-modal input').fill(name); await page.locator('.ed-modal button', { hasText: 'Make a draft' }).click();
 await page.waitForURL(new RegExp(name, 'i'), { timeout: 15000 }); await ready();
 assert.equal(await f.locator('body[data-new]').count(), 1, 'the newPage hook ran');
 assert.equal(await f.locator('.ed-item').isVisible(), false, 'nothing selected, no menu');

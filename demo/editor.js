@@ -23,7 +23,7 @@
 
   var TEXT_ONLY = false;   // this page is generated (a translation): words can change, structure cannot
   var PAGES = [];          // from /api/config (plus pages made here, with newPages on)
-  var CFG_PAGES = [], NEW_PAGES = false, TEXT_PAGES = [];
+  var CFG_PAGES = [], NEW_PAGES = false, DRAFTS = false, TEXT_PAGES = [];
   function isTextPage(p) { return TEXT_PAGES.some(function (t) { return t === p || (/\/\*$/.test(t) && p.indexOf(t.slice(0, -1)) === 0); }); }
   var DATA_FILES = {};     // from /api/config: { 'path/to/data.js': 'label shown in the panel' }
   var GLOBAL_BLOCKS = [];  // selectors of blocks shared by every page (header, footer, …)
@@ -54,7 +54,7 @@
   // The Guide, per page: { 'index.html': [[tip, selector for “Show me”], …] }. Opens by itself the first
   // time each page is edited.
   var GUIDE = HOOKS.guide || {};
-  var PAGE = pageFile(location.pathname);
+  var ON_DRAFT = location.pathname === '/api/draft', PAGE = ON_DRAFT ? new URLSearchParams(location.search).get('page') || 'index.html' : pageFile(location.pathname);
   var DRAFT_KEY = 'ed-draft', CLIP_KEY = 'ed-clip', AI_KEY = 'ed-ai', PAGES_KEY = 'ed-pages';
   // The AI assistant (through the back end, or OpenRouter straight from the browser). Per-site extras in
   // window.EDITOR_HOOKS.ai: { context: brand-voice notes, provider: 'openrouter'|'opencode'|…,
@@ -138,11 +138,17 @@
 
   /* ------------------------------------------------------------- drafts */
   function readDraft() {
-    try { var d = JSON.parse(localStorage.getItem(DRAFT_KEY)); if (d && d.pages) { d.redo = d.redo || []; d.hist = d.hist || []; d.comps = d.comps || []; return d; } } catch (e) { /* none or unreadable */ }
-    return { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [] };
+    try { var d = JSON.parse(localStorage.getItem(DRAFT_KEY)); if (d && d.pages) { d.redo = d.redo || []; d.hist = d.hist || []; d.comps = d.comps || []; d.made = d.made || {}; d.files = d.files || {}; return d; } } catch (e) { /* none or unreadable */ }
+    return noDraft();
   }
+  // made: whole pages that wait in this browser: new ones, and ones taken over from Claude: page → { html, sha, seq, isNew }.
+  // Edits on top of them are ordinary ops. files: other files from Claude: repository path → { content, sha }.
+  function noDraft() { return { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [], made: {}, files: {} }; }
+  function newDrafts() { return Object.keys(draft.made).filter(function (p) { return draft.made[p].isNew; }); }
+  function isDrafted(p) { return !!draft.made[p] || Object.keys(draft.files).length > 0; }
+  function openUrl(p) { return isDrafted(p) ? '/api/draft?page=' + encodeURIComponent(p) : servedUrl(p); }
   function writeDraft() {
-    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); }
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); return true; }
     catch (e) { refreshBar('Too big to keep as a draft (large images?). Save soon, or it is lost on reload.'); }
   }
   // New images wait for Save in IndexedDB (localStorage holds only ~5 MB): path → { path, type, b64 }.
@@ -179,20 +185,23 @@
     return (draft.pages[page] = draft.pages[page] || []);
   }
   function isGlobal(op) { var l = listFor(op); return l === draft.global || l === draft.comps; }  // shared by every page
-  function opsFor(page) { return (draft.pages[page] || []).concat(draft.global, draft.comps).sort(function (a, b) { return a.seq - b.seq; }); }
+  function opsFor(page) {                               // a drafted page already has the shared edits from before it was made
+    var from = (draft.made[page] || {}).seq || 0;
+    return (draft.pages[page] || []).concat(draft.global.concat(draft.comps).filter(function (op) { return op.seq > from; })).sort(function (a, b) { return a.seq - b.seq; });
+  }
   function touchedComps() {
     var seen = {};
     draft.comps.forEach(function (op) { seen[compOf(op.k)] = true; });
     return Object.keys(seen);
   }
   function pending() {
-    var n = draft.global.length + draft.comps.length;
+    var n = draft.global.length + draft.comps.length + Object.keys(draft.made).length + Object.keys(draft.files).length;
     Object.keys(draft.pages).forEach(function (p) { n += draft.pages[p].length; });
     Object.keys(draft.data).forEach(function (p) { n += draft.data[p].n || 0; });
     return n;
   }
   function editedPages() {
-    return Object.keys(draft.pages).filter(function (p) { return draft.pages[p].length; });
+    return Object.keys(draft.pages).filter(function (p) { return draft.pages[p].length && !draft.made[p]; }).concat(Object.keys(draft.made));
   }
 
   // Apply a change to the source DOM and the live page, then remember it.
@@ -446,6 +455,7 @@
   async function start() {
     var bar = false;
     try { bar = !!localStorage.getItem('ed-compact'); } catch (e) { /* storage off */ }   // set it to edit without a frame (the tests do)
+    if (!ON_DRAFT && isDrafted(PAGE)) return location.replace(openUrl(PAGE) + location.hash);
     if (shell || bar || parent !== window) return boot();
     try { await api('config'); } catch (e) { return; }      // not an editable site, or the API is not reachable
     openShell();
@@ -808,9 +818,11 @@
   }
   function pagesView() {
     function row(p) {
-      var n = (draft.pages[p] || []).length;
-      return h('button', { type: 'button', className: 'ed-pagerow', 'aria-current': String(p === PAGE), title: servedUrl(p), on: { click: function () { if (p !== PAGE) go(servedUrl(p)); } } },
-        [ico('page'), h('span', { textContent: pageLabel(p) }), n ? h('small', { textContent: n + ' unsaved' }) : null]);
+      var n = (draft.pages[p] || []).length, isNew = (draft.made[p] || {}).isNew;
+      if (draft.made[p] && !isNew) n++;
+      var b = h('button', { type: 'button', className: 'ed-pagerow', 'aria-current': String(p === PAGE), title: servedUrl(p), on: { click: function () { if (p !== PAGE) go(servedUrl(p)); } } },
+        [ico('page'), h('span', { textContent: pageLabel(p) }), isNew ? h('small', { textContent: 'draft' }) : n ? h('small', { textContent: n + ' unsaved' }) : null]);
+      return isNew ? h('div', { className: 'ed-draftrow' }, [b, h('button', { type: 'button', className: 'ed-btn', textContent: 'Delete', 'aria-label': 'Delete the draft ' + pageLabel(p), on: { click: function () { dropDraft(p); } } })]) : b;
     }
     var own = PAGES.filter(function (p) { return !isTextPage(p); }), tr = PAGES.filter(isTextPage);
     return [
@@ -1067,6 +1079,7 @@
     if (msg != null) status.textContent = msg;
     else if (looking) status.textContent = 'An earlier version, to look at. Nothing has changed yet.';
     else if (agentNote()) status.textContent = agentNote();
+    else if (n && draft.made[PAGE] && draft.made[PAGE].isNew) status.textContent = 'Draft: only you see this page. Save publishes it.' + (editing ? '' : ' · Preview');
     else if (n) status.textContent = n + ' unsaved edit' + (n > 1 ? 's' : '') + (pages.length ? ' (also on ' + pages.join(', ').replace(/\.html/g, '') + ')' : '') +
       (editing ? '' : ' · Preview');
     else status.textContent = editing ? (TEXT_ONLY ? 'Translated page: click any text to edit it. Layout follows the original page' : 'Click any text to edit it, or select a block to move and style it') : 'Preview: the site works as normal';
@@ -1091,7 +1104,18 @@
   function go(url) {
     syncUnits();
     if (shell && new URL(url, location.href).origin !== location.origin) return void parent.open(url, '_blank', 'noopener');
+    var p = pageOfHref(url);
+    if (p && isDrafted(p)) url = openUrl(p) + new URL(url, location.href).hash;
     location.href = url;
+  }
+  // Preview: links to and on drafted pages, which have no address of their own yet.
+  function followLink(e) {
+    var a = !e.defaultPrevented && !e.metaKey && !e.ctrlKey && e.target.closest('a[href]'), p = a && !a.target && !a.closest('[data-ed-ui]') && pageOfHref(a.href);
+    if (!p || !isDrafted(p)) return;
+    e.preventDefault();
+    if (p !== PAGE || !a.hash) return go(a.href);
+    var to = document.getElementById(decodeURIComponent(a.hash.slice(1)));
+    if (to) to.scrollIntoView({ behavior: 'smooth' });
   }
 
   /* ------------------------------------------------------------- editing */
@@ -1750,7 +1774,7 @@
       ['Change how it looks', ['Select a block: its size, spacing, colours and layout are in the panel.', 'In the phone view, style changes apply to phones only.']],
       ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent: Claude Code, on your own subscription. Click what you mean first: Claude is told what is selected and which part of the page you see. Its edits show on the page as it works, marked “Not saved yet”. Nothing is live until you press Save. Your chats stay in this browser: carry on after a reload, or open one under Earlier chats.' : ''],
         [['Ask AI', function () { askFor(pinned); }], ['AI settings', function () { openAiSettings(); }], agentBtn && !agentBtn.hidden && ['Open Agent', function () { openAgent(); }]]],
-      ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
+      ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. It is a draft that only you see: work on it as long as you like, then press Save and tick it to publish. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
         [NEW_PAGES && ['New page', newPage], ['Page settings', openPagePanel], Object.keys(DATA_FILES).length && ['Site data', function () { openDataPanel(); }]]],
       saving,
       ['Keyboard', [K + 'Z undo, ' + K + 'S save, ' + K + 'D duplicate, ' + K + 'C and ' + K + 'V copy and paste a block, also to another page.', 'Delete removes the selected block. Alt with ↑ or ↓ moves it.', shell ? 'V select, T text, I picture, B box, S section' + (FORMS ? ', F form' : '') + ', A all blocks.' : '']]
@@ -1809,7 +1833,7 @@
   /* ------------------------------------------------------------ site data */
   async function loadData(path) {
     if (data[path]) return data[path];
-    var f = await api('file?path=' + encodeURIComponent(path));
+    var f = draft.files[(draft.dir || '') + path] || await api('file?path=' + encodeURIComponent(path));
     var m = /^([\s\S]*?window\.[A-Za-z_$][\w$]* = )([\s\S]*);\s*$/.exec(f.content);
     if (!m) throw new Error(path + ' must look like:  window.NAME = { …JSON… };');
     var kept = draft.data[path];
@@ -2031,18 +2055,20 @@
   }
 
   // The files the unsaved edits make: { files: [{ path, sha, content | base64 }], names }.
-  async function collect() {
-    var files = [], names = [];
+  // skip: new pages that stay drafts: they come back in kept, with their edits written into them.
+  async function collect(skip) {
+    var files = [], names = [], kept = {};
     var shared = touchedComps(), docs = [];
     var pages = draft.global.length || shared.length ? PAGES.slice() : editedPages();
+    Object.keys(draft.made).forEach(function (p) { if (pages.indexOf(p) < 0) pages.push(p); });
     for (var i = 0; i < pages.length; i++) {
       var p = pages[i], d, sha, before;
       if (p === PAGE) { d = src; sha = srcSha; before = null; }
       else {
         if (busy) refreshBar('Saving… ' + p);
-        var f = await api('file?path=' + p).catch(function (e) { if (e.status === 404 && CFG_PAGES.indexOf(p) < 0) return null; throw e; });
+        var made = draft.made[p], f = made ? { content: made.html, sha: made.sha } : await api('file?path=' + p).catch(function (e) { if (e.status === 404 && CFG_PAGES.indexOf(p) < 0) return null; throw e; });
         if (!f) continue;                             // a page made here that is gone from the repo
-        d = parseHtml(f.content); sha = f.sha; before = f.content;
+        d = parseHtml(f.content); sha = f.sha; before = made ? null : f.content;
         var lost = opsFor(p).filter(function (op) { return !apply(op, d, null) && !isGlobal(op); }).length; // shared-block keys a page lacks are fine
         if (lost) throw new Error(p + ' changed since you edited it (' + lost + ' edit' + (lost > 1 ? 's' : '') + ' no longer fit). Open it, check, and save again.');
       }
@@ -2068,6 +2094,7 @@
     docs.forEach(function (x) {
       (GLOBAL_BLOCKS.length || shared.length) && fixNav(x.d, x.p);
       var out = serialize(x.d);
+      if (skip && skip.indexOf(x.p) >= 0) { kept[x.p] = { html: out, seq: 0, isNew: true }; return; }
       if (out !== x.before) { files.push({ path: x.p, sha: x.sha, content: out }); names.push(x.p); }
     });
     Object.keys(draft.data).forEach(function (p) {
@@ -2076,32 +2103,69 @@
       files.push({ path: p, sha: k.sha, content: k.prefix + JSON.stringify(k.obj, null, 2) + ';\n' });
       names.push(DATA_FILES[p] || p);
     });
+    Object.keys(draft.files).forEach(function (p) {
+      var dir = draft.dir || '', own = p.indexOf(dir) === 0 ? p.slice(dir.length) : '';
+      if (own && draft.data[own] && draft.data[own].n) return;                              // edited since: that is in there already
+      files.push(own ? { path: own, sha: draft.files[p].sha, content: draft.files[p].content } : { path: p, repo: true, sha: draft.files[p].sha, content: draft.files[p].content });
+      names.push(own || p);
+    });
     var html = files.map(function (f) { return f.content; }).join('\n');
     Object.keys(ups).forEach(function (p) {
       if (html.indexOf(p) >= 0) files.push({ path: p, base64: ups[p].b64 });  // only images still used somewhere
     });
-    return { files: files, names: names };
+    return { files: files, names: names, kept: kept };
   }
-  async function save() {
+  function save() {
     syncUnits();
     if (busy || looking || agentBusy() || !pending()) return;
+    var news = newDrafts();
+    if (!news.length) return publish();
+    // A page that is not finished must not go out with a small change elsewhere.
+    var ticks = news.map(function (p) { return h('input', { type: 'checkbox', value: p, checked: p === PAGE }); });
+    modal('Publish', [h('p', { textContent: news.length > 1 ? 'These pages are still drafts. Tick the ones to publish now.' : 'This page is still a draft. Tick it to publish it now.' })]
+      .concat(news.map(function (p, i) { return h('label', { className: 'ed-field ed-field--check' }, [h('span', { textContent: pageLabel(p) + ' (' + servedUrl(p) + ')' }), ticks[i]]); }))
+      .concat(h('p', { className: 'ed-note', textContent: 'Anything left unticked stays a draft that only you see. Your changes to pages that are already public are published.' })),
+    function () { publish(ticks.filter(function (t) { return !t.checked; }).map(function (t) { return t.value; })); }, 'Publish');
+  }
+  async function publish(skip) {
     busy = true;
     refreshBar('Saving…');
     try {
-      var out = await collect(), files = out.files, names = out.names;
+      var out = await collect(skip), files = out.files, names = out.names, keeps = Object.keys(out.kept).length, dir = draft.dir;
+      if (!files.length && keeps) { busy = false; return refreshBar('Nothing published. ' + (keeps > 1 ? 'Your drafts are' : 'Your draft is') + ' still here.'); }
       if (!files.length) { clearDraft(); busy = false; return refreshBar(); }
-      var done = await api('save', { files: files, message: 'Edit ' + names.join(', ') });
+      var news = newDrafts().filter(function (p) { return !out.kept[p]; }), title = news.length === 1 && names.length === 1 ? 'New page ' + news[0] : 'Edit ' + names.join(', ');
+      var done = await (dir == null ? api('save', { files: files, message: title })     // pages and data only; what Claude made may be any file
+        : api('agent/save', { files: files.map(function (f) { return { path: f.repo ? f.path : dir + f.path, sha: f.sha, content: f.content, base64: f.base64 }; }), message: title }));
       clearDraft(true);
-      saved(files, done.commit, savedTitle('Edit ' + names.join(', ')));
+      keepDrafts(out.kept, dir);
+      if (news.length) try { localStorage.setItem(PAGES_KEY, JSON.stringify(myPages().concat(news))); } catch (e) { /* picker just won't list it */ }
+      saved(files.filter(function (f) { return !f.repo; }), done.commit, savedTitle(title));
     } catch (e) {
       busy = false;
       refreshBar('Not saved: ' + e.message);
       alert('Not saved. Your edits are still here.\n\n' + e.message);
     }
   }
+  function keepDrafts(kept, dir) {
+    if (!Object.keys(kept).length) return;
+    draft.made = kept;
+    if (dir != null) draft.dir = dir;
+    writeDraft();
+  }
+  function dropDraft(p) {
+    if (busy || agentBusy() || !confirm('Delete the draft “' + pageLabel(p) + '”? This cannot be undone.')) return;
+    syncUnits();
+    delete draft.made[p]; delete draft.pages[p];
+    PAGES = PAGES.filter(function (x) { return x !== p; });
+    draft.redo = draft.redo.filter(function (r) { return r.page !== p; });
+    writeDraft();
+    if (p === PAGE) return go('/');
+    leftTab(); refreshBar();
+  }
   // keep: the new pictures stay in this browser until they are live, so the saved version can show them.
   function clearDraft(keep) {
-    draft = { seq: 0, pages: {}, global: [], comps: [], data: {}, redo: [], hist: [] };
+    draft = noDraft();
     if (!keep) { ups = {}; idb('readwrite', function (st) { st.clear(); }).catch(function () {}); }
     try {
       localStorage.removeItem(DRAFT_KEY);
@@ -2408,7 +2472,8 @@
     syncUnits();
     if (agentBusy()) return;
     if (!pending()) return refreshBar('Nothing to discard.');
-    if (!confirm('Throw away all ' + pending() + ' unsaved edits, on every page?')) return;
+    var news = newDrafts();
+    if (!confirm('Throw away all ' + pending() + ' unsaved edits, on every page?' + (news.length ? ' That includes ' + (news.length > 1 ? 'the draft pages ' : 'the draft page ') + news.map(pageLabel).join(', ') + '.' : ''))) return;
     clearDraft();
     (keepPlace(), location.reload());
   }
@@ -2432,6 +2497,8 @@
     if (NEW_PAGES) myPages().concat(/^[a-z0-9][a-z0-9-]*\.html$/.test(PAGE) ? [PAGE] : []).forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
     DATA_FILES = cfg.dataFiles || {};
     TEXT_PAGES = cfg.textPages || [];
+    DRAFTS = !!cfg.drafts;
+    Object.keys(draft.made).forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
     TEXT_ONLY = isTextPage(PAGE);
     AI_SERVER = cfg.ai || null;
     HISTORY = !!cfg.history;
@@ -2457,6 +2524,7 @@
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('paste', onPaste, true);
     addEventListener('click', onClick, true);
+    addEventListener('click', followLink);
     document.addEventListener('pointerdown', function (e) { if (!e.target.closest('.ed-menu')) closeMenu(); }, true);
     document.addEventListener('contextmenu', function (e) {
       var el = editing && !e.target.closest('[data-ed-ui]') && e.target.closest('[data-e]');
@@ -2481,17 +2549,17 @@
     refreshBar('Loading…');
     var f;
     try {
-      f = await api('file?path=' + encodeURIComponent(PAGE));
+      f = draft.made[PAGE] ? { content: draft.made[PAGE].html, sha: draft.made[PAGE].sha } : await api('file?path=' + encodeURIComponent(PAGE));
     } catch (e) {
       if (e.status === 401) {
         document.cookie = 'ed=; Path=/; Max-Age=0; Secure; SameSite=Strict';
         lock('Signed out.' + (pending() ? ' Your ' + pending() + ' unsaved edits are kept for when you sign in.' : ''));
-        bar.append(h('a', { className: 'ed-btn ed-btn--gold', href: '/admin?next=' + encodeURIComponent(location.pathname), textContent: 'Sign in' }));
+        bar.append(h('a', { className: 'ed-btn ed-btn--gold', href: '/admin?next=' + encodeURIComponent(location.pathname + location.search), textContent: 'Sign in' }));
         return;
       }
       return lock(e.status === 400 || e.status === 404 ? 'This page can’t be edited. ' + e.message : 'Editor unavailable: ' + e.message);
     }
-    var live = await fetchServed(PAGE);
+    var live = draft.made[PAGE] ? f.content : await fetchServed(PAGE);
     await loadUploads();
     if (!sameFile(live, f.content)) {                    // saved, not live yet: show what was saved
       var rec = readPub() || {}, now = {};
@@ -2511,6 +2579,7 @@
     }
     Object.keys(draft.data).forEach(function (p) { previewData(p, draft.data[p].obj); });
     setEditing(true);
+    if (shell && ON_DRAFT) parent.document.title = document.title;
     if (shell) { shell.root.classList.remove('ed-wait'); openDesign(); leftTab(); shell.layout(); }
     backToPlace();
     pubResume();
@@ -2564,7 +2633,7 @@
     var theirs = !!AG.view, d = theirs ? AG.doc : document, page = theirs ? AG.page : PAGE;
     var el = theirs ? agentEl(d, AG.pick) : pinned && pinned.isConnected ? pinned : null, k = el && keyOf(el);
     var rules = el && (theirs ? page === PAGE && agentEl(document, AG.pick) : el);
-    var c = { kept: !!AG.kept, page: page, title: pageLabel(page), unsaved: pending(), width: innerWidth, device: shell ? shell.device : '',
+    var c = { kept: !!AG.kept, drafts: DRAFTS, news: newDrafts(), page: page, title: pageLabel(page), unsaved: pending(), width: innerWidth, device: shell ? shell.device : '',
       view: (theirs ? AG.seen || [] : agentSeen(AGENT_PARTS)).map(function (at) {
         var n = agentEl(d, at), part = n && (n.closest(AGENT_PARTS) || n);
         return n && { key: at.k, i: +at.i || 0, name: layerName(part) };
@@ -2588,7 +2657,7 @@
   }
   function agentNote() {
     return AG.state === 'working' ? 'Claude is working on a copy. You can edit when it is done.'
-      : AG.state === 'ready' ? 'This is Claude’s version. Save or discard it in the Agent panel.' : '';
+      : AG.state === 'ready' ? 'This is Claude’s version. Save it, edit it or discard it in the Agent panel.' : '';
   }
   function agentBusy() {                                // true: the caller must wait
     if (!agentNote()) return false;
@@ -2624,6 +2693,7 @@
       else if (m.type === 'show') agentShow(m.path.slice(AG.dir.length));
       else if (m.type === 'clear') agentDrop();
       else if (m.type === 'save') reply(agentSave(m.title));
+      else if (m.type === 'adopt') reply(new Promise(function (ok) { ok(agentAdopt()); }));
     };
     AG.leave = function (e) { if (AG.state === 'working') e.preventDefault(); };
     win.addEventListener('message', AG.on);
@@ -2669,10 +2739,11 @@
           h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
           h('li', {}, ['Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
         h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on the computer where the helper runs.' }));
-      if (AG.files) help.append(h('p', { textContent: 'The page shows Claude’s changes from before. They are not saved yet. You can save or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
-        pubBtn('Save', function () { agentSave('').catch(function () { /* the bar says why */ }); }, true), pubBtn('Discard', function () { agentDrop(); agentState(''); })]));
+      if (AG.files) help.append(h('p', { textContent: 'The page shows Claude’s changes from before. They are not saved yet. You can save, edit or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
+        pubBtn('Save', function () { agentSave('').catch(function () { /* the bar says why */ }); }, true), DRAFTS && pubBtn('Edit it first', function () { try { agentAdopt(); } catch (e) { alert(e.message); } }), pubBtn('Discard', function () { agentDrop(); agentState(''); })]));
     }, 3000);
   }
+  function full(f, dir) { return f.repo ? f.path : dir + f.path; }
   // Everything Claude may see, as it would be if you saved now.
   async function agentSite() {
     syncUnits();
@@ -2688,8 +2759,8 @@
     var mine = await collect();
     mine.files.forEach(function (f) {
       if (f.content == null) return;                    // a new image: its name is enough
-      if (shas[site.dir + f.path] !== f.sha) throw new Error(f.path + ' changed since you opened it. Reload the page, then ask again.');
-      text[site.dir + f.path] = f.content;
+      if (shas[full(f, site.dir)] !== f.sha) throw new Error(f.path + ' changed since you opened it. Reload the page, then ask again.');
+      text[full(f, site.dir)] = f.content;
     });
     AG.dir = site.dir; AG.text0 = text; AG.shas = shas; AG.mine = mine.files; AG.files = null; AG.kept = false;
     AG.site = { dir: site.dir, media: site.media.concat(mine.files.filter(function (f) { return f.base64; }).map(function (f) { return site.dir + f.path; })), rules: rules,
@@ -2717,18 +2788,39 @@
     busy = true;
     refreshBar('Saving…');
     try {
-      var by = {}, html = '';
+      var by = {}, html = '', news = newDrafts(), kept = {};      // your own drafts that Claude left alone stay drafts
       AG.files.forEach(function (f) { by[f.path] = true; });
       var files = AG.files.map(function (f) { html += f.content; return { path: f.path, content: f.content, sha: AG.shas[f.path] }; });
-      AG.mine.forEach(function (f) { if (f.content != null && !by[AG.dir + f.path]) { html += f.content; files.push({ path: AG.dir + f.path, content: f.content, sha: f.sha }); } });
+      AG.mine.forEach(function (f) { if (f.content != null && !by[full(f, AG.dir)]) { if (news.indexOf(f.path) >= 0) { kept[f.path] = { html: f.content, seq: 0, isNew: true }; return; } html += f.content; files.push({ path: full(f, AG.dir), content: f.content, sha: f.sha }); } });
       Object.keys(ups).forEach(function (p) { if (html.indexOf(p) >= 0) files.push({ path: AG.dir + p, base64: ups[p].b64 }); });
       var done = await api('agent/save', { files: files, message: 'Claude: ' + String(title || 'edit the site').slice(0, 150) });
     } catch (e) { busy = false; refreshBar('Not saved: ' + e.message); throw e; }
     clearDraft(true);
+    keepDrafts(kept, AG.dir);
     var own = files.filter(function (f) { return f.path.indexOf(AG.dir) === 0; }).map(function (f) { return { path: f.path.slice(AG.dir.length), content: f.content }; });
     AG.state = '';
     agentDrop();
     saved(own, done.commit, 'Claude: ' + String(title || 'edit the site').slice(0, 80));
+    return {};
+  }
+
+  // Claude's version becomes your own draft: change it by hand, then publish it with Save.
+  function agentAdopt() {
+    if (busy || !AG.files) throw new Error('There is nothing to edit.');
+    var was = JSON.stringify(draft), dir = AG.dir, first = '';
+    AG.files.forEach(function (f) {
+      var own = f.path.indexOf(dir) === 0 ? f.path.slice(dir.length) : '', sha = AG.shas[f.path];
+      if (/\.html$/.test(own) && !isTextPage(own)) {
+        draft.made[own] = { html: f.content, sha: sha, seq: draft.seq, isNew: !sha };
+        delete draft.pages[own];
+        if (!first || own === AG.page) first = own;
+      } else { draft.files[f.path] = { content: f.content, sha: sha }; delete draft.data[own]; }
+    });
+    draft.dir = dir; draft.redo = []; draft.hist = [];
+    if (!writeDraft()) { draft = JSON.parse(was); writeDraft(); throw new Error('This is too big to keep as a draft in this browser. Save or discard it here.'); }
+    AG.state = '';
+    agentDrop();
+    setTimeout(function () { go(servedUrl(first || PAGE)); }, 50);      // the panel gets its answer first
     return {};
   }
 
@@ -2745,7 +2837,7 @@
     }
     var html = has(page) ? now[AG.dir + page] : AG.text0[AG.dir + page];
     if (html == null) return refreshBar('That page is not part of this site’s files.');
-    AG.mine.forEach(function (f) { if (f.content != null && now[AG.dir + f.path] == null) now[AG.dir + f.path] = f.content; });
+    AG.mine.forEach(function (f) { if (f.content != null && now[full(f, AG.dir)] == null) now[full(f, AG.dir)] = f.content; });
     var y = AG.view && AG.page === page ? AG.y || 0 : page === PAGE ? scrollY : 0;    // stay where you were looking
     AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
     var files = {};
@@ -4131,7 +4223,7 @@
   }
 
   // A new, empty page: this page's <head> and shared blocks (header, footer) around an empty canvas
-  // that the AI (or + / paste) fills. Saved at once, so it opens and edits like any other page.
+  // that the AI (or + / paste) fills. A draft in this browser until it is published with Save.
   function newPage() {
     var name = h('input', { placeholder: 'Workshops' }), where = h('small', { textContent: 'Its address is made from the name.' });
     name.addEventListener('input', function () { where.textContent = 'Address: /' + pageSlug(name.value); });
@@ -4140,8 +4232,8 @@
     modal('New page', [
       h('label', { className: 'ed-field' }, [h('span', { textContent: 'Name' }), name, where]),
       h('label', { className: 'ed-field' }, [h('span', { textContent: 'Start from' }), from]),
-      h('p', { className: 'ed-note', textContent: 'The page is published right away, with the same header and footer. Nothing links to it until you add a link, for example in the menu.' })
-    ], function () { return makePage(name.value.trim(), from.value === 'copy'); });
+      h('p', { className: 'ed-note', textContent: (DRAFTS ? 'It starts as a draft that only you see, with the same header and footer. Save publishes it when you are ready.' : 'The page is published right away, with the same header and footer.') + ' Nothing links to it until you add a link, for example in the menu.' })
+    ], function () { return makePage(name.value.trim(), from.value === 'copy'); }, DRAFTS ? 'Make a draft' : '');
     name.focus();
   }
   function pageSlug(name) { return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60); }
@@ -4169,6 +4261,11 @@
     fixNav(d, file);
     if (HOOKS.newPage) HOOKS.newPage(d, file, !!copy);     // e.g. drop a body class only the original page needs
     var html = serialize(d);
+    if (DRAFTS) {
+      draft.made[file] = { html: html, seq: draft.seq, isNew: true };
+      if (!writeDraft()) { delete draft.made[file]; throw new Error('This browser has no room for another draft. Save first, then try again.'); }
+      return go(servedUrl(file));
+    }
     refreshBar('Creating ' + file + '…');
     try { var done = await api('save', { files: [{ path: file, content: html }], message: 'New page ' + file }); }
     catch (e) { refreshBar(); throw new Error('Could not create the page. ' + e.message); }
@@ -4294,6 +4391,7 @@
     '.ed-previewing,.ed-focus{grid-template-columns:0 minmax(0,1fr) 0}.ed-previewing .ed-side,.ed-focus .ed-side{visibility:hidden;overflow:hidden;border:0}.ed-previewing .ed-tools{visibility:hidden}.ed-wait .ed-side{pointer-events:none;opacity:.6}',
     '.ed-bar--top{position:static;height:100%;box-sizing:border-box;flex-wrap:nowrap;gap:10px;padding:0 10px;background:none;color:var(--ed-ink);font-size:13px;box-shadow:none}.ed-bar--top .ed-btn{border-color:transparent;background:none;min-height:32px;margin:0}.ed-bar--top .ed-btn:hover:not(:disabled){background:#f0f0f0}.ed-bar--top [aria-pressed=true]{background:#dcebff!important;color:#0a5fb8}.ed-bar--top .ed-btn--gold{background:var(--ed-gold)}.ed-bar--top .ed-btn--gold:hover:not(:disabled){background:#0962bd}.ed-bar--top .ed-status{flex:0 1 auto;font-size:12px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ed-bar--top .ed-select{border:1px solid transparent;background:none;height:32px;flex:none}.ed-bar--top .ed-group{gap:2px;flex:none}.ed-bar--top .ed-start{flex:1 1 0;min-width:0}.ed-bar--top .ed-end{flex:1 1 0;justify-content:flex-end;margin:0;gap:4px}.ed-pagename{max-width:160px;overflow:hidden;text-overflow:ellipsis}.ed-tools .ed-btn{min-width:34px}',
     '.ed-tabs{display:flex;gap:2px;padding:8px 8px 0}.ed-tabs button{margin:0;flex:1;padding:6px;border:0;border-radius:6px;background:none;color:#666;font:600 12px/1.3 system-ui,sans-serif;cursor:pointer}.ed-tabs button:hover{background:#f2f2f2}.ed-tabs [aria-selected=true]{background:#ededed;color:var(--ed-ink)}',
+    '.ed-draftrow{display:flex;gap:4px;align-items:center}.ed-draftrow .ed-btn{padding:3px 8px;font-size:12px}',
     '.ed-pagerow{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:7px 8px;border:0;border-radius:6px;background:none;color:inherit;font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pagerow:hover{background:#f2f2f2}.ed-pagerow[aria-current=true]{background:#dcebff;font-weight:600}.ed-pagerow span:not(.ed-i){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.ed-pagerow small{color:#0a5fb8}.ed-wide{width:100%}.ed-side .ed-btn{color:var(--ed-ink);border-color:var(--ed-line);background:#fff}.ed-side .ed-btn:hover{border-color:var(--ed-gold)}.ed-side .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold)}',
     '.ed-right .ed-slide{grid-template-columns:78px minmax(0,1fr) 58px;font-size:12px}.ed-right .ed-field>span{font-size:12px;font-weight:500;color:#555}.ed-right .ed-select{width:100%;border:1px solid var(--ed-line);height:32px}.ed-right .ed-seg button{font-size:12px;padding:6px 4px;margin:0}.ed-right summary{font-size:13px}.ed-left .ed-lib{gap:6px}.ed-left .ed-choice{padding:8px;font-size:12px;margin:0;min-height:36px}.ed-left .ed-choice .ed-thumb{--s:.079;height:52px}',
     '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}@media (min-width:900px){.ed-shell:has(>.ed-agent:not([hidden])){grid-template-columns:248px minmax(0,1fr) 420px}.ed-shell.ed-previewing:has(>.ed-agent:not([hidden])){grid-template-columns:0 minmax(0,1fr) 420px}}.ed-shell .ed-design{width:auto}.ed-nav,.ed-sheet-x{display:none}.ed-bar--top .ed-pagename{flex:none;max-width:150px}',

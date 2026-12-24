@@ -172,9 +172,10 @@ await send('Add a page');
 await vm.getByText('Added the tour page.').waitFor({ timeout: 20000 });
 await vm.getByRole('button', { name: 'tour.html' }).click();
 await view.getByText('Our tour').waitFor();
+await vm.getByRole('button', { name: 'Keep as a draft' }).waitFor();
 assert.equal(await view.locator('html').getAttribute('id'), 'ran', 'its scripts run');
 assert.notEqual(await page.title(), 'broken out', 'and reach nothing');
-await vm.getByRole('button', { name: 'Save', exact: true }).click();
+await vm.getByRole('button', { name: 'Publish now', exact: true }).click();
 if (!compact) await vm.getByText('Saved. The site updates').waitFor();   // there the page reloads at once, panel and all
 else await page.waitForEvent('load');
 assert.equal(saves(), before + 1, 'one commit');
@@ -237,6 +238,19 @@ await page.waitForTimeout(200); assert.equal(await vm.locator('.list li').count(
 await vm.locator('.list .open').first().click();
 assert.equal(await vm.locator('.turn').count(), 6);
 console.log('chats kept, resumed, listed, deleted ok');
+// a new page by Claude can be kept as a draft, changed by hand, and is not published
+{ const was = saves(); SCRIPTS['Make a draft page'] = [['Write', { file_path: w + 'spring.html', content: fs.readFileSync(ROOT + 'about.html', 'utf8').replace(/(<h1[^>]*>)[^<]*/, '$1Spring') }], 'The spring page is there.'];
+  await vm.getByRole('button', { name: 'New chat' }).click(); await send('Make a draft page');
+  await vm.getByRole('button', { name: 'Keep as a draft' }).click({ timeout: 20000 });
+  await page.waitForFunction(() => { const w = document.querySelector('iframe[name=ed-canvas]')?.contentWindow || window; return /page=spring/.test(w.location.search) && w.document.documentElement.classList.contains('ed-on'); }, null, { timeout: 20000 });
+  const spot = compact ? page : page.frameLocator('iframe[name=ed-canvas]');
+  await spot.locator('h1').click(); await page.keyboard.press('Meta+a'); await page.keyboard.type('Spring by hand'); await status(page, /Draft: only you see this page/);
+  await agentBtn(page).click(); await vm.getByText('Yours to edit now').waitFor({ timeout: 30000 }); await shot(page, 'agent-draft');
+  assert.equal(saves(), was, 'not published'); assert.equal(fs.existsSync(ROOT + 'spring.html'), false);
+  await page.locator('.ed-bar').getByRole('button', { name: /^Save \(/ }).click(); await page.locator('.ed-modal input').uncheck(); await page.locator('.ed-modal').getByRole('button', { name: 'Publish' }).click();
+  await status(page, /Nothing published/); await page.evaluate(() => localStorage.removeItem('ed-draft')); await page.goto(BASE + '/'); await status(page, /Click any text/); await agentBtn(page).click(); await vm.locator('textarea').waitFor({ timeout: 30000 });
+  console.log('new page kept as a draft ok'); }
+
 // logos drawn as masks are painted in the unsaved version, which survives Refresh and a reload
 const red = async loc => { await loc.scrollIntoViewIfNeeded(); const png = (await loc.screenshot()).toString('base64');
   return page.evaluate(async b => { const i = new Image(); i.src = 'data:image/png;base64,' + b; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
@@ -258,4 +272,5 @@ await page.locator('.ed-agent-help').getByRole('button', { name: 'Save', exact: 
 await page.waitForTimeout(1500); assert.equal(saves(), mine + 1); assert.match(local('yt.svg'), /<rect/); assert.match(local('index.html'), /class="logo new"/);
 await page.reload(); await status(page, /Click any text/); assert.equal(await page.locator('.ed-agent-view').count(), 0, 'gone once saved');
 console.log('logos, refresh, kept over reloads ok');
+
 await ctx.close(); r.close(); api.close();

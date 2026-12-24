@@ -61,7 +61,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Guide** | Short help by task (add, arrange, style, AI, pages, saving), with buttons that take you there, and your own tips for each page with *Show me*. A three-line welcome shows once. |
 | **AI assistant** | One box in the side panel, always about the selected block. Say what you want and how much may change: **only this** block's look, **everything inside** it, **only the words** (layout and keys kept), or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. The answer shows on the page itself: **Keep** it, **Try again**, **Discard** it, or edit its HTML first. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Connect it once in **AI settings**: [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. A kept version undoes, drafts and saves like any typed change. |
 | **Agent** | For the site's owner: describe a bigger change and [Claude Code](https://code.claude.com) makes it, running inside the browser on the owner's own Claude subscription. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, or delete it. Claude’s unsaved changes are kept there, too, and **Refresh** draws the page again with every unsaved change in it. See [The agent](#the-agent). |
-| **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas): click the canvas to start from a **starter kit** (landing page, studio / portfolio, the bakery example), a section, or a description for the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
+| **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas). It is a draft that only you see, in this browser, until you tick it in **Save** (with the PHP back end it is published at once). Click the canvas to start from a **starter kit** (landing page, studio / portfolio, the bakery example), a section, or a description for the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
 ![Trying AI's version of a block before keeping it](docs/images/lists.png)
 ![The site data panel](docs/images/site-data.png)
@@ -197,7 +197,7 @@ style rules that reach it, so Claude can start there instead of searching.
 
 While it works, editing waits, and each edit shows on the canvas as it is made, scrolled to the changed
 element and marked **Not saved yet**. Click anything in that version to point Claude at it and ask for
-another change, **Discard** it, or **Save** it as one commit. The marks are never saved. New elements get
+another change, **Discard** it, **Edit it first** (it becomes your own draft, to change by hand), or **Save** it as one commit. The marks are never saved. New elements get
 their keys, and a shared component changed on one page is copied to the others.
 
 What keeps it safe:

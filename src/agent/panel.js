@@ -78,10 +78,10 @@ const failed = (e, again) => { badge('stopped'); show([h('p', { className: 'err'
 /* ---------------------------------------------------------------- the chats, kept in this browser */
 // A chat: { id, title, at, session, turns: [{ ask, said, at, end }] }. What Claude itself remembers of it is
 // the session on Linux's disk; this is what the owner reads, and what Claude is told if the session is gone.
-const END = { open: 'Not saved yet', saved: 'Saved', discarded: 'Discarded', stopped: 'Stopped', failed: 'Did not finish', lost: 'Not saved: the page was closed first' };
+const END = { open: 'Not saved yet', saved: 'Saved', kept: 'Yours to edit now', discarded: 'Discarded', stopped: 'Stopped', failed: 'Did not finish', lost: 'Not saved: the page was closed first' };
 let chats = [], chat = null;
 try { chats = JSON.parse(localStorage.getItem('chats')) || []; } catch { /* none, or storage is off */ }
-for (const c of chats) for (const t of c.turns) t.end = t.end === 'saving' ? 'saved' : t.end === 'working' ? 'lost' : t.end;
+for (const c of chats) for (const t of c.turns) t.end = t.end === 'saving' ? 'saved' : t.end === 'taking' ? 'kept' : t.end === 'working' ? 'lost' : t.end;
 try { chat = chats.find(c => c.id === localStorage.getItem('chat')) || null; } catch { /* storage is off */ }
 function keepChats() {
   chats.sort((a, b) => b.at - a.at).splice(60);
@@ -394,7 +394,7 @@ async function start(prompt, about) {
     if (!again) { step('Getting the site’s files'); await fill(); }
     if (me.stop) throw 0;
     step('Claude is thinking');
-    const last = before.at(-1), fresh = !again && last ? `\n\n(/work is a new copy of the site as it is now, so read a file again before you change it. Your last changes were ${last.end === 'saved' ? 'saved' : last.end ? 'not saved, so they are not in it' : 'none'}.)` : '';
+    const last = before.at(-1), fresh = !again && last ? `\n\n(/work is a new copy of the site as it is now, so read a file again before you change it. Your last changes were ${last.end === 'saved' ? 'saved' : last.end === 'kept' ? 'taken over by the owner, who may have edited or published them since' : last.end ? 'not saved, so they are not in it' : 'none'}.)` : '';
     const attempt = async () => {
     // Claude Code forgot this chat (it clears old ones, or the disk was cleared): tell it what was said
     const recap = before.length && !chat.session ? 'Earlier in this conversation:\n' + before.slice(-12).map(t => `Owner: ${t.ask}\nYou: ${t.said.slice(0, 1500) || '(no answer)'}`).join('\n').slice(-12000) + '\n\nNow the owner asks:\n' : '';
@@ -457,16 +457,24 @@ function done(answer, note) {
   badge('ready');
   tell('result', { files });
   const line = h('p', { className: 'err', role: 'alert' }, note || '');
-  const save = h('button', { className: 'main', onclick: async () => {
-    save.disabled = drop.disabled = true; save.textContent = 'Saving…'; line.textContent = '';
+  // A new page is not published in one go: first it is a draft to work on.
+  const newPage = ctx.drafts && files.some(f => f.path.endsWith('.html') && (f.isNew || ctx.news?.includes(pretty(f.path)))), label = newPage ? 'Publish now' : 'Save';
+  const save = h('button', { className: newPage ? '' : 'main', onclick: async () => {
+    save.disabled = drop.disabled = true; if (edit) edit.disabled = true; save.textContent = 'Saving…'; line.textContent = '';
     settle('open', 'saving');                              // first: the page may reload as soon as it is saved
     try { await ask('save', { title: asked }); settle('saving', 'saved'); compose('Saved. The site updates in a minute or two.'); }
-    catch (e) { settle('saving', 'open'); line.textContent = e.message; save.disabled = drop.disabled = false; save.textContent = 'Save'; }
-  } }, 'Save');
+    catch (e) { settle('saving', 'open'); line.textContent = e.message; save.disabled = drop.disabled = false; if (edit) edit.disabled = false; save.textContent = label; }
+  } }, label);
   const drop = h('button', { onclick: () => { tell('clear'); settle('open', 'discarded'); compose('Discarded. Nothing changed.'); } }, 'Discard');
+  const edit = ctx.drafts && h('button', { className: newPage ? 'main' : '', onclick: async () => {
+    save.disabled = drop.disabled = edit.disabled = true; line.textContent = '';
+    settle('open', 'taking');                              // first: the page reloads as soon as it has them
+    try { await ask('adopt'); settle('taking', 'kept'); compose('It is on the page now, for you to edit. Nothing is published until you press Save at the top.'); }
+    catch (e) { settle('taking', 'open'); line.textContent = e.message; save.disabled = drop.disabled = edit.disabled = false; }
+  } }, newPage ? 'Keep as a draft' : 'Edit it first');
   const pages = files.filter(f => f.path.endsWith('.html'));
-  show([thread(), h('p', { className: 'acts' }, [save, drop]), line,
-    h('p', { className: 'note' }, 'The page shows Claude’s version. Save puts it on the live site in one step.'),
+  show([thread(), h('p', { className: 'acts' }, newPage ? [edit, save, drop] : [save, edit, drop]), line,
+    h('p', { className: 'note' }, 'The page shows Claude’s version. ' + (newPage ? 'Keep as a draft lets you change it by hand; only you see it until you publish it.' : 'Save puts it on the live site in one step.' + (edit ? ' Edit it first lets you change it by hand before that.' : ''))),
     h('details', { open: pages.length > 1 && pages.length < 9 }, [h('summary', {}, `${files.length} changed file${files.length > 1 ? 's' : ''}`), h('ul', { className: 'files' }, files.map(f =>
       h('li', {}, [f.path.endsWith('.html') ? h('button', { className: 'link', onclick: () => tell('show', { path: f.path }) }, pretty(f.path)) : pretty(f.path), f.isNew ? h('span', {}, 'new') : null])))]),
     box('Ask for a change', 'e.g. Make the heading smaller')]);
