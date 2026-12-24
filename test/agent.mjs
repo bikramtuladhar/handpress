@@ -95,11 +95,11 @@ await other.close();
 
 await signIn('admin@example.com');
 let page = await open();
-await page.evaluate(() => localStorage.removeItem('ed-draft'));   // left by a run that stopped halfway
+await page.evaluate(async () => { localStorage.removeItem('ed-draft'); for (const d of await indexedDB.databases()) indexedDB.deleteDatabase(d.name); });   // left by a run that stopped halfway
 await page.close();
 page = await open();
 await agentBtn(page).click();
-await page.getByText('npx handpress agent ' + BASE).waitFor();
+await page.getByText(/^npx handpress agent (install )?http/).first().waitFor(); assert.equal(await page.locator('.ed-agent-cmd').first().textContent(), `npx handpress agent ${process.platform === 'darwin' ? 'install ' : ''}${BASE}`);
 await shot(page, 'agent-1');
 const r = await relay({ sites: [BASE], test: { api: `http://pretend.test:${api.address().port}` } });
 console.log('owner only, helper missing ok');

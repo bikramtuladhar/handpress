@@ -39,8 +39,9 @@ async function lib([name, sum]) {                          // downloaded when fi
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 
-/** test: { api: 'http://name:port' } points the tools at a pretend API on this computer (test/agent.mjs only). */
-export async function relay({ sites, port = PORT, test = null, log = console.log }) {
+/** update: { about(), go() } when it runs by itself and can replace itself (service.mjs).
+ *  test: { api: 'http://name:port' } points the tools at a pretend API on this computer (test/agent.mjs only). */
+export async function relay({ sites, port = PORT, test = null, update = null, log = console.log }) {
   const origins = sites.map(s => new URL(/^https?:/.test(s) ? s : 'https://' + s).origin);
   const at = name => path.dirname(fileURLToPath(import.meta.resolve(name)));
   const vm = at('unkernel/node'), src = path.join(here, '..');
@@ -50,7 +51,7 @@ export async function relay({ sites, port = PORT, test = null, log = console.log
   const allowed = new Set(HOSTS.map(h => h + ':443')), told = new Set();
   if (test) allowed.add(new URL(test.api).host);
 
-  const self = `127.0.0.1:${port}`;
+  const self = `127.0.0.1:${port}`, { version } = JSON.parse(fs.readFileSync(path.join(src, '../package.json'), 'utf8'));
   const file = p => p === '/' ? path.join(here, 'panel.html') : /^\/(panel\.js|panel\.css|tools\.js)$/.test(p) ? path.join(here, p)
     : p === '/lib.js' || p === '/annotate.mjs' ? path.join(src, p) : p === '/alpine.erofs' ? image
     : p === '/none.js' ? path.join(here, 'none.js') : part(p);
@@ -68,6 +69,12 @@ export async function relay({ sites, port = PORT, test = null, log = console.log
       'cross-origin-resource-policy': 'same-origin', 'content-security-policy': `frame-ancestors ${origins.join(' ')}`
     };
     if (p === '/config.json') return res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({ origins, test }));
+    const say = (code, o) => res.writeHead(code, { ...head, 'content-type': 'application/json' }).end(JSON.stringify(o));
+    if (p === '/version') return say(200, update ? await update.about(req.url.endsWith('?latest')) : { version, service: false });
+    if (p === '/update') {                                 // only the panel itself may ask, by a click there
+      if (!update || req.method !== 'POST' || req.headers.origin !== 'http://' + self) return res.writeHead(403, head).end();
+      try { return say(200, await update.go()); } catch (e) { log('Update: ' + e.message); return say(500, { error: e.message }); }
+    }
     let f;
     try { f = Object.hasOwn(LIBS, p) ? await lib(LIBS[p]) : file(p); } catch (e) { log(e.message); return res.writeHead(502, head).end(); }
     if (!f || !fs.existsSync(f)) return res.writeHead(404, head).end();

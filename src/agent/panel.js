@@ -351,10 +351,35 @@ function models() {
   });
   return el;
 }
+/** Only when the helper runs by itself: then it can also replace itself. */
+let news = null;
+function updates() {
+  const el = h('p', { className: 'acts news', hidden: true });
+  news ||= fetch('/version?latest').then(r => r.json()).catch(() => ({}));
+  news.then(v => {
+    if (!v.latest) return;
+    const word = h('span', { role: 'status' }, `Handpress ${v.latest} is ready.`);
+    const go = h('button', { onclick: async () => {
+      go.disabled = true; word.textContent = 'Updating. This takes up to a minute.';
+      try {
+        const r = await fetch('/update', { method: 'POST' }), to = await r.json();
+        if (!r.ok) throw new Error(to.error);
+        await keep();
+        for (let i = 0; i < 120; i++) {                    // it stops, and macOS starts the new version
+          await new Promise(ok => setTimeout(ok, 500));
+          if ((await fetch('/version').then(r => r.json()).catch(() => ({}))).commit === to.commit) return location.reload();
+        }
+        throw new Error('The new version has not started yet. Reload the page in a minute.');
+      } catch (e) { word.textContent = e.message; go.disabled = false; go.textContent = 'Try again'; }
+    } }, 'Update');
+    el.append(word, go); el.hidden = false;
+  });
+  return el;
+}
 function compose(note, kind) {
   badge('');
   result = null;
-  show([heading(), thread(), note && h('p', { className: kind || '', role: 'status' }, note), box(chat ? 'What next?' : 'What should change?', chat ? 'e.g. Do the same on the Music page' : 'e.g. Add a page for the March tour and link it in the menu'),
+  show([heading(), updates(), thread(), note && h('p', { className: kind || '', role: 'status' }, note), box(chat ? 'What next?' : 'What should change?', chat ? 'e.g. Do the same on the Music page' : 'e.g. Add a page for the March tour and link it in the menu'),
     h('div', { className: 'with' }, [picker(), models()]),
     conf.test || !tool.signIn ? null : h('p', { className: 'note' }, [h('button', { className: 'link', onclick: signOut }, `Sign out of ${tool.name}`)])], compose);
   toLast();

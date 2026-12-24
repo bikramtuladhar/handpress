@@ -2725,18 +2725,23 @@
     if (AG.frame) AG.frame.remove();
     AG.up = false;
     AG.el.classList.remove('ed-agent-up');
-    var help = $('.ed-agent-help', AG.el), cmd = (AGENT_CMD || 'npx handpress agent') + ' ' + location.origin;
+    var help = $('.ed-agent-help', AG.el), base = AGENT_CMD || 'npx handpress agent', mac = /Mac/.test(navigator.platform);
+    var command = function (cmd) {
+      var copy = tool('Copy', 'Copy the command', function () { navigator.clipboard.writeText(cmd).then(function () { copy.textContent = 'Copied'; }); });
+      return [h('code', { className: 'ed-agent-cmd', textContent: cmd }), copy];
+    };
     help.replaceChildren(h('p', { role: 'status', textContent: 'Connecting to your computer…' }));
     AG.frame = h('iframe', { title: 'Agent', className: 'ed-agent-frame', allow: 'local-network-access; loopback-network; local-network', src: AGENT_URL + '/' });
     AG.el.append(AG.frame);
     setTimeout(function () {
       if (AG.up) return;
-      var copy = tool('Copy', 'Copy the command', function () { navigator.clipboard.writeText(cmd).then(function () { copy.textContent = 'Copied'; }); });
+      var place = 'On this computer, open Terminal' + (AGENT_CMD ? '' : ' in the site’s folder');
       help.replaceChildren(h('p', { textContent: 'Claude Code, Codex or opencode runs in this browser, through a small helper on your own computer. The helper is not answering.' }),
         h('ol', { className: 'ed-guide' }, [
-          h('li', {}, ['On this computer, open Terminal' + (AGENT_CMD ? '' : ' in the site’s folder') + ' and run:', h('code', { className: 'ed-agent-cmd', textContent: cmd }), copy]),
+          h('li', {}, [place + (mac ? ' and run this once. From then on the helper starts by itself:' : ' and run:')].concat(command(base + (mac ? ' install ' : ' ') + location.origin))),
           h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
-          h('li', {}, ['Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
+          h('li', {}, [mac ? 'When Terminal says it is running, ' : 'Leave Terminal open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
+        mac ? h('details', {}, [h('summary', { textContent: 'Run it only this time, or see what is wrong' }), h('p', { textContent: 'Only this time (leave Terminal open):' })].concat(command(base + ' ' + location.origin), h('p', { textContent: 'Installed, but not answering? This says why:' }), command(base + ' status'))) : '',
         h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on the computer where the helper runs.' }));
       if (AG.files) help.append(h('p', { textContent: 'The page shows ' + agentName() + '’s changes from before. They are not saved yet. You can save, edit or discard them without the helper.' }), h('p', { className: 'ed-ai-run' }, [
         pubBtn('Save', function () { agentSave('').catch(function () { /* the bar says why */ }); }, true), DRAFTS && pubBtn('Edit it first', function () { try { agentAdopt(); } catch (e) { alert(e.message); } }), pubBtn('Discard', function () { agentDrop(); agentState(''); })]));

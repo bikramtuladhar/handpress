@@ -188,11 +188,17 @@ editors, and sites on the PHP back end, have the editor without AI.
 | [opencode](https://opencode.ai) | Its free models, no account | 78 MB | Up to a minute to start after each page load, then slower than the others |
 
 1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
-2. On the owner's computer, run `npx handpress agent https://your-site` and leave it running. A web page
-   cannot open plain network connections, so this small helper carries the tool's, to its maker only.
+2. On the owner's Mac, run `npx handpress agent install https://your-site` once. A web page cannot open plain
+   network connections, so this small helper carries the tool's, to its maker only. It starts by itself at login.
+   On other computers, run `npx handpress agent https://your-site` and leave it running.
 3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, choose a
    tool, and sign in once (Claude Code and Codex). The browser keeps the tool and the sign-in. Change the
    tool at any time under **Works with**; a chat goes on where it was.
+
+The helper answers only on that computer (`127.0.0.1:4117`), and only the sites it was installed for may show it.
+When there is a newer version, the panel offers **Update**: it is downloaded from this repository, tried, and only
+then used. `agent status` says whether it runs, `agent uninstall` removes it. All of it is in
+`~/.handpress/agent` and one file in `~/Library/LaunchAgents`.
 
 The panel has two modes. **Change the site** edits a copy, and you see the result before saving it. **Chat** is a
 conversation: the tool reads the site and answers, cannot write anything, and you can go on editing meanwhile.
@@ -240,7 +246,7 @@ What keeps it safe:
 | `src/annotate.mjs` | Run over your pages once. Adds `data-e` keys so the editor can match an element in the live page with the same element in the file. |
 | `src/editor.js` | The browser half. Fetches the page's **source**, keeps it as a second DOM, and applies each edit to both. |
 | `src/agent.js` | The Agent panel's back end: hands out the site's files, and commits what it changed. |
-| `src/agent/` | The Agent panel itself: the helper on the owner's computer (`relay.mjs`) and the page it serves, which runs Linux and Claude Code, Codex or opencode (`tools.js`). |
+| `src/agent/` | The Agent panel itself: the helper on the owner's computer (`relay.mjs`, and `service.mjs` for starting at login) and the page it serves, which runs Linux and Claude Code, Codex or opencode (`tools.js`). |
 | `src/worker.js` | The server half. Google sign-in, a strict allowlist, one commit per save. |
 
 The two-DOM trick is the heart of it. A live page has been rearranged by your own JavaScript:
@@ -288,7 +294,7 @@ npm run example     # the sample bakery site on wrangler dev
 npm run demo:build  # regenerate demo/ from the example
 ```
 
-`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
+`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API; `test/service.mjs` installs, updates and removes the helper on a Mac under a test name. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
 `npm run test:browser` drives the example in a real browser, in the layout for sites that forbid frames — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks

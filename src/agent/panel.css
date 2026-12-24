@@ -36,3 +36,4 @@ h2{margin:0;font-size:15px}
 .with{display:grid;gap:8px}label.tool{display:flex;align-items:center;gap:10px;font-weight:400}select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit;min-width:0;max-width:100%}
 .code strong{font:600 22px/1.4 ui-monospace,monospace;letter-spacing:.06em}
 .modes{display:flex;border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}.modes button{flex:1;border-color:transparent;padding:6px 8px}.modes [aria-pressed=true]{background:#e8f1fc;color:#0a4f9a;font-weight:600}
+.news{align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:#f3f6fa;font-size:13px}.news span{flex:1;min-width:0}
