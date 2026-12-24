@@ -136,7 +136,7 @@ async function boot() {
   try {
     show([h('p', { role: 'status' }, 'Starting Linux…')]);
     vm ??= await createKernel({
-      worker: true, cpus: 1, memoryMiB: 1024, distro: '/alpine.erofs', mounts: { '/work': work },
+      worker: true, cpus: crossOriginIsolated ? Math.min(4, Math.max(1, navigator.hardwareConcurrency >> 1)) : 1, memoryMiB: 1024, distro: '/alpine.erofs', mounts: { '/work': work },
       disks: [{ kind: 'data', template: 'bundled', backend: 'opfs' }],
       net: { kind: 'net', backend: { kind: 'wisp', servers: `ws://${location.host}/net/` } }
     });
@@ -223,7 +223,15 @@ async function terminal(me) {
     done(out);
   } });
   drawAsk(); drawLook(); t.focus();
-  const wait = () => { linkBar.hidden = false; linkBar.replaceChildren(h('span', { role: 'status' }, me.slow)); };
+  // The tool's screen stays empty while it starts: say so there, and count, so that it does not look broken.
+  let opening = null;
+  const wait = () => {
+    const began = Date.now(), count = h('span', {}), more = h('p', { className: 'note' });
+    const el = opening = h('div', { className: 'opening' }, [h('p', { role: 'status' }, `Opening ${me.name}…`), h('p', {}, count), more]);
+    const tick = () => { if (!el.isConnected && Date.now() - began > 2000) return clearInterval(timer); const s = Math.round((Date.now() - began) / 1000); count.textContent = `${s} seconds`; more.textContent = s < 150 ? me.slow : 'This takes longer than usual. Other programs that keep this computer busy slow it down. You can wait, or press Restart.'; };
+    const timer = setInterval(tick, 1000); tick(); box.append(el);
+  };
+  const there = () => { opening?.remove(); opening = null; };
   const screen = async (args, seen, vars = me.vars) => {
     const p = proc = await vm.spawn(`${me.bin}/${me.main}`, args, { cwd: '/work', env: { ...vars, TERM: 'xterm-256color', COLORTERM: 'truecolor', FORCE_HYPERLINK: '1' }, cols: t.cols, rows: t.rows });
     if (t !== term) { p.kill('SIGTERM'); return null; }
@@ -239,7 +247,7 @@ async function terminal(me) {
     if (t !== term) return;
     t.writeln(`Sign in to ${me.name} with your own account.\r\n`);
     if (me.slow) wait();
-    if (!await screen(me.login, s => { if (me.slow && /\w{3}/.test(s) && !linkBar.querySelector('a')) linkBar.hidden = true; const m = /https:\/\/\S+(?=\s)/.exec(s); if (m) offer(m[0]); }, me.loginVars)) return;
+    if (!await screen(me.login, s => { if (/\w{3}/.test(s)) there(); const m = /https:\/\/\S+(?=\s)/.exec(s); if (m) offer(m[0]); }, me.loginVars)) return;
     await keep();
     if (!me.open && !(await me.signedIn())) return over(me, `${me.name} is not signed in yet.`, 'Sign in');
     await me.prepare?.();
@@ -250,9 +258,10 @@ async function terminal(me) {
   if (t !== term) return;
   if (me.slow) {                                            // it draws an empty screen first
     wait();
-    const there = t.onRender(() => { const b = t.buffer.active; for (let y = 0; y < t.rows; y++) if (/\w{3}/.test(b.getLine(b.viewportY + y)?.translateToString(true) || '') && b.type === 'alternate') { linkBar.hidden = true; there.dispose(); return; } });
+    const drawn = t.onRender(() => { const b = t.buffer.active; for (let y = 0; y < t.rows; y++) if (/\w{3}/.test(b.getLine(b.viewportY + y)?.translateToString(true) || '') && b.type === 'alternate') { there(); drawn.dispose(); return; } });
   }
   const began = Date.now(), end = await screen(args);
+  there();
   if (!end) return;
   await keep();
   // nothing to go on with, although it looked so: a new session

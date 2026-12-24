@@ -251,7 +251,7 @@ back end, have the editor without AI.
 |---|---|---|---|
 | [Claude Code](https://code.claude.com) | Your own Claude account, in any way Claude Code can sign in | 165 MB | Starts in seconds |
 | [Codex](https://openai.com/codex) | Your ChatGPT plan | 166 MB | Starts in seconds |
-| [opencode](https://opencode.ai) | Your own opencode account, or your own key for another provider | 78 MB | A minute or two to start, then slower than the others |
+| [opencode](https://opencode.ai) | Your own opencode account, or your own key for another provider | 78 MB | About a minute to start, then slower than the others |
 
 1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
 2. On the owner's Mac, run `npx handpress agent install https://your-site` once. It starts by itself at login.
