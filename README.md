@@ -11,6 +11,8 @@ No CMS, no build step, no database. Every save is a git commit.
 ### ➜ [Try the demo](https://handpress-demo.bikramtuladhar2011.workers.dev) — no sign-up; it's a real page and you really edit it
 ### 📖 [Documentation](https://bikramtuladhar.github.io/handpress/)
 
+<sub>An independent open-source project, not affiliated with Anthropic, OpenAI or opencode. See the [Disclaimer](#disclaimer).</sub>
+
 ![Click the heading, type a new one, press Save, and follow it until it is live](docs/images/edit.gif)
 
 ```
@@ -267,22 +269,8 @@ Anthropic API key, Microsoft Foundry, and a place for Google Cloud's key file. T
 in there, so cloud providers need a key, not a login through those. If your company has its own gateway for Claude
 Code, name it when you start or install the helper: `--allow=gateway.example.com`. Codex signs in with your ChatGPT plan.
 
-### Whose programs, whose terms
-
-Handpress is an independent open-source project. It is not made, endorsed or supported by Anthropic, OpenAI or
-opencode. It contains none of their programs: your browser downloads each one from npm, as its maker published it,
-checks it, and runs it unmodified. You use it under its maker's terms
-([Claude Code](https://code.claude.com/docs/en/legal-and-compliance),
-[OpenAI](https://openai.com/policies/terms-of-use/), [opencode](https://opencode.ai/legal/terms-of-service)):
-
-- Use only your own account, and do not let others work through it. Do not use more accounts to get around a limit.
-- Every request starts with your own click or Enter. Nothing runs on a timer or while you are away.
-- Sign-ins happen in the tool itself, which keeps them in this browser. Handpress does not read or send them, and never
-  pretends to be the tool. An API key you type under **API key and other ways** goes into Claude Code's own settings only.
-- AI can be wrong. Check the result before you save it, above all where it is about law, health, money or a person.
-- The makers decide who may use their tools and may change their rules. These notes are not legal advice.
-- opencode's terms allow only your own internal use, not work for someone else. For a client's site, choose another
-  tool or ask opencode for written approval first. The panel says so before the first use.
+**Before you use it:** each tool belongs to its maker and is used under its maker's terms, on your own account. See the
+[Disclaimer](#disclaimer).
 
 The panel has two modes. **Change the site** edits a copy, and you see the result before saving it. **Chat** is a
 conversation: the tool reads the site and answers, cannot write anything, and you can go on editing meanwhile.
@@ -407,5 +395,37 @@ Early, but not theoretical: it runs a real client site, edited by its owner.
 Deliberately missing: server-side drafts (unsaved edits live in one browser), approval workflow,
 multiple simultaneous editors (a second concurrent save is refused, not merged), and any
 notion of content types. If you need those, use a CMS.
+
+## Disclaimer
+
+**Independent.** Handpress is a free, open-source project. It is not made, endorsed, sponsored or supported by, or
+affiliated with, Anthropic, OpenAI, opencode or any other company named here. Claude, Claude Code, ChatGPT, Codex,
+opencode and other names belong to their owners, and are used only to say what Handpress works with.
+
+**Their programs, their terms.** Handpress contains none of these AI tools. Your browser downloads the one you choose
+from npm, as its maker published it, checks it and runs it unmodified. You need your own right to use it, and you use it
+under its maker's terms: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance),
+[Codex](https://openai.com/policies/terms-of-use/), [opencode](https://opencode.ai/legal/terms-of-service).
+
+**Your account is your responsibility.**
+
+- Use only your own account. Do not share it, let others work through it, or use more accounts to get around a limit.
+- Requests count towards your plan's limits, or are billed to your API key or cloud account.
+- opencode's terms allow only your own internal use, not work for someone else. For a client's site, choose another
+  tool or ask opencode for written approval first.
+- The makers decide who may use their tools and how, and can change their rules or limit an account at any time.
+  Handpress has no say in that, and cannot promise that a use is allowed. If you are unsure, ask the maker.
+
+**Your sign-in and your content.** You sign in to the tool itself, which keeps the sign-in in your browser. Handpress
+does not read it or send it anywhere. An API key typed under **API key and other ways** goes only into Claude Code's own
+settings, in that browser. What you ask, and the site's text files the tool reads, go to the AI provider you chose, and
+its privacy terms apply. Some free opencode models may keep what they are sent and learn from it; they are marked in the list.
+
+**AI can be wrong.** Check every result before you save it, above all where it is about law, health, money or a person.
+Each request starts with your own click or Enter, and nothing goes on the site until you save it. What you publish is
+your responsibility.
+
+**No warranty.** Handpress is provided as it is, without warranty of any kind, under the [MIT license](LICENSE). Nothing
+here is legal advice.
 
 MIT licensed. Issues and pull requests welcome.
