@@ -359,6 +359,8 @@
     } });
   }
   function buildBar() {
+    agentBtn = IN_FRAME ? null : tool('Agent', 'Ask Claude Code to change the site: pages, layout, code, translations', openAgent);
+    if (agentBtn) agentBtn.hidden = true;                // shown once the server says this is the owner
     status = h('span', { className: 'ed-status', role: 'status' });
     saveBtn = tool('Save', 'Save all pending edits (every page) and publish', save);
     saveBtn.classList.add('ed-btn--gold');
@@ -389,6 +391,7 @@
         Object.keys(DATA_FILES).length ? tool('Site data', 'Lists and settings the site renders from its data file', openDataPanel) : null,
         tool('Guide', 'What you can change on this page, and how', openGuide),
         tool('AI', 'Write, rewrite, redesign or build with AI: pick any spot on the page', function () { openAi(); }),
+        agentBtn,
         NEW_PAGES && !IN_FRAME ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
       ]),
       status,
@@ -1486,6 +1489,7 @@
     addEventListener('submit', function (e) { if (editing) e.preventDefault(); }, true);
     addEventListener('pagehide', syncUnits);
 
+    if (agentBtn) api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; if (agentJob().run) agentPoll(); } }, function () {});
     refreshBar('Loading…');
     var f;
     try {
@@ -1516,6 +1520,107 @@
     backToPlace();
     if (!IN_FRAME) guideOnce();
   }
+
+  /* --------------------------------------------------------------- agent */
+  // The owner's coding agent (src/agent.js): it edits the repository in a GitHub job, on a draft
+  // branch. Nothing here touches the page: the result is a preview link, then Publish or Discard.
+  var AGENT_KEY = 'ed-agent', agentBtn = null, agentTimer = 0, agentView = null;
+  function agentJob() { try { return JSON.parse(localStorage.getItem(AGENT_KEY)) || {}; } catch (e) { return {}; } }
+  function agentKeep(j) { if (j) localStorage.setItem(AGENT_KEY, JSON.stringify(j)); else localStorage.removeItem(AGENT_KEY); }
+  function agentBadge(t) { agentBtn.textContent = 'Agent' + (t ? ' · ' + t : ''); }
+
+  async function agentPoll() {                          // keeps going with the panel closed, and after a reload
+    clearTimeout(agentTimer);
+    var j = agentJob(), r;
+    if (!j.id) return;
+    try { r = await api('agent?id=' + j.id + (j.run ? '&run=' + j.run : '')); } catch (e) {
+      if (e.status === 404) { agentKeep(null); agentBadge(''); r = { state: 'gone', error: e.message }; }
+      else r = { state: 'retry', error: e.message };
+    }
+    if (agentJob().run !== j.run) return;                // replaced meanwhile
+    var going = /queued|working|retry/.test(r.state);
+    if (r.state === 'queued' && Date.now() - j.at > 3 * 60e3) r.slow = true;
+    agentBadge(going ? 'working' : r.state === 'ready' ? 'ready' : r.state === 'failed' ? 'stopped' : '');
+    if (agentView && agentView.isConnected) agentShow(r);
+    if (going) agentTimer = setTimeout(agentPoll, 5000);
+  }
+  async function openAgent() {
+    var body = h('div', { className: 'ed-agent' });
+    agentView = body;
+    drawer('Agent · Claude Code', [body]);
+    body.append(h('p', { className: 'ed-note', textContent: 'Loading…' }));
+    if (!agentJob().id) {                                // a draft started on another device
+      try { var d = (await api('agent')).drafts[0]; if (d) agentKeep({ id: d.id }); } catch (e) { return agentShow({ state: 'none', error: e.message }); }
+    }
+    if (agentJob().id) agentPoll(); else agentShow({ state: 'none' });
+  }
+  function agentShow(r) {
+    var j = agentJob(), body = agentView, typed = ($('textarea', body) || {}).value;
+    var key = JSON.stringify(r);
+    if (body.edKey === key) return;                      // nothing new: keep the cursor where it is
+    body.edKey = key;
+    var err = h('p', { className: 'ed-note ed-agent-err', role: 'alert', textContent: r.error || '' });
+    function act(b, busyText, fn) {
+      return async function () {
+        var was = b().textContent; b().disabled = true; b().textContent = busyText; err.textContent = '';
+        try { await fn(); } catch (e) { err.textContent = e.message; b().disabled = false; b().textContent = was; }
+      };
+    }
+    function ask(label, hint) {
+      var box = h('textarea', { rows: 5, placeholder: hint, 'aria-label': label, value: typed || (r.state === 'failed' || r.state === 'cancelled' ? j.prompt || '' : '') });
+      var at = pinned && pinned.isConnected ? pinned : null;
+      var here = at && h('input', { type: 'checkbox', checked: true });
+      var send = tool('Send to Claude', 'Start Claude Code on this', act(function () { return send; }, 'Sending…', async function () {
+        var text = box.value.trim();
+        if (!text) { box.focus(); throw new Error('Say what to change.'); }
+        var where = '\n\n(Asked from the page ' + PAGE + (here && here.checked ? ', about the element with data-e="' + keyOf(at) + '": ' + describe(at) : '') + '.)';
+        var n = await api('agent', { prompt: text + where, id: j.id });
+        agentKeep({ id: n.id, run: n.run, prompt: text, at: Date.now() });
+        body.edKey = ''; box.value = '';
+        agentShow({ state: 'queued' }); agentBadge('working');
+        agentTimer = setTimeout(agentPoll, 4000);
+      }));
+      if (r.state !== 'ready') send.classList.add('ed-btn--gold');
+      return [h('label', { className: 'ed-field' }, [h('span', { textContent: label }), box]),
+        here && h('label', { className: 'ed-agent-here' }, [here, h('span', { textContent: 'About the selected block: ' + layerName(at) })]),
+        pending() ? h('p', { className: 'ed-note', textContent: 'You have ' + pending() + ' unsaved edit(s). Claude works from the saved site, so Save them first if they matter here.' }) : null,
+        h('p', { className: 'ed-acts' }, [send])];
+    }
+    var drop = tool(/queued|working|retry/.test(r.state) ? 'Stop' : 'Discard', 'Delete this draft. The live site is not affected.', act(function () { return drop; }, 'Discarding…', async function () {
+      await api('agent/discard', { id: j.id, run: j.run });
+      clearTimeout(agentTimer); agentKeep(null); agentBadge(''); agentShow({ state: 'none' });
+    }));
+    var parts;
+    if (/queued|working|retry/.test(r.state)) {
+      var step = r.state === 'queued' ? 'Waiting for GitHub to start' : r.state === 'retry' ? 'Checking again' : r.step || 'Starting';
+      parts = [h('p', { className: 'ed-agent-ask', textContent: j.prompt || '' }),
+        h('p', { className: 'ed-agent-step', role: 'status', textContent: step + '…' }),
+        h('p', { className: 'ed-note', textContent: r.slow ? 'This is taking longer than usual to start. Check the Actions tab of the repository.' : 'Usually a few minutes. You can close this panel or leave the page.' }),
+        h('p', { className: 'ed-acts' }, [r.log && agentLink('Watch on GitHub', r.log), drop])];
+    } else if (r.state === 'ready') {
+      var main = r.files.filter(function (f) { return !/(^|\/)search\.json$|\.built\.json$/.test(f.path); });
+      var pub = tool('Publish', 'Put this on the live site', act(function () { return pub; }, 'Publishing…', async function () {
+        await api('agent/publish', { id: j.id, sha: r.sha });
+        agentKeep(null); agentBadge(''); agentShow({ state: 'published' });
+      }));
+      pub.classList.add('ed-btn--gold');
+      parts = [h('p', { className: 'ed-agent-ask', textContent: r.title || j.prompt || '' }), h('p', { className: 'ed-agent-said', textContent: r.summary })].concat(main.length ? [
+        h('p', { className: 'ed-acts' }, [r.preview && agentLink('Open preview', r.preview + servedUrl(PAGE)), pub, drop]),
+        r.preview ? null : h('p', { className: 'ed-note', textContent: 'No preview link was made for this draft.' }),
+        h('details', {}, [h('summary', { textContent: main.length + ' changed file' + (main.length > 1 ? 's' : '') }), h('ul', { className: 'ed-agent-files' }, main.map(function (f) {
+          return h('li', {}, [h('code', { textContent: f.path }), h('span', { textContent: f.status === 'added' ? 'new' : f.status === 'removed' ? 'deleted' : '+' + f.added + ' −' + f.removed })]);
+        }))])] : [h('p', { className: 'ed-acts' }, [drop])]).concat(ask('Ask for a change', 'e.g. Make the heading smaller and add the date'));
+    } else {
+      var said = { published: 'Published. The live site updates in a minute or two; reload then.', cancelled: 'Stopped.', gone: 'That draft was removed.',
+        failed: 'It stopped at “' + (r.step || 'start') + '”. Nothing changed on the site.' }[r.state];
+      if (r.state !== 'failed' && r.state !== 'cancelled') j = {};
+      parts = [said && h('p', { className: 'ed-agent-said', role: 'status', textContent: said }), r.log && h('p', { className: 'ed-acts' }, [agentLink('See why on GitHub', r.log), j.id && drop])]
+        .concat(ask(r.state === 'failed' || r.state === 'cancelled' ? 'Try again' : 'What should change?', 'e.g. Add a page for the March tour, in both languages, and link it in the menu'),
+          h('p', { className: 'ed-note', textContent: 'Claude Code edits the site’s files on a draft. You see a preview first; nothing goes live until you press Publish.' }));
+    }
+    body.replaceChildren.apply(body, parts.concat(err).filter(Boolean));
+  }
+  function agentLink(text, url) { return h('a', { className: 'ed-btn', href: url, target: '_blank', rel: 'noopener', textContent: text }); }
 
   /* -------------------------------------------------------------- canvas */
   // Direct manipulation: click selects (and stays selected), the ⠿ handle or a library card drags,
@@ -2074,7 +2179,7 @@
       }
     },
     // The rest go through the back end (src/ai.js), which has their addresses and, often, their keys.
-    opencode: { label: 'opencode', relay: true, keyHint: 'opencode key', keyHelp: 'Key from opencode.ai/auth.', defaultModel: 'big-pickle', defaultLabel: 'Big Pickle (free)' },
+    opencode: { label: 'opencode', relay: true, keyHint: 'opencode key', keyHelp: 'Key from opencode.ai/auth.', defaultModel: '' },
     cloudflare: { label: 'Cloudflare Workers AI', relay: true, keyHint: '', keyHelp: '', defaultModel: '' },
     anthropic: { label: 'Claude (Anthropic)', relay: true, keyHint: 'sk-ant-…', keyHelp: 'Key from platform.claude.com.', defaultModel: 'claude-opus-5-6', defaultLabel: 'Claude Opus 5.6' },
     gemini: { label: 'Google Gemini', relay: true, keyHint: 'Gemini API key', keyHelp: 'Key from aistudio.google.com.', defaultModel: '' },
@@ -2085,7 +2190,7 @@
   // Through the server only when needed: it holds the key, or the provider refuses calls from a web page.
   function relayed(id) { return serverKey(id) || (!!AI_SERVER && !!AI_PROVIDERS[id].relay && AI_SERVER.ids.indexOf(id) >= 0); }   // set by the site's owner: nothing to paste
 
-  function aiHas(id) { return !!AI_PROVIDERS[id] && (relayed(id) || !AI_PROVIDERS[id].relay); }
+  function aiHas(id) { return !!AI_PROVIDERS[id] && (!AI_HOOKS.providers || AI_HOOKS.providers.indexOf(id) >= 0) && (relayed(id) || !AI_PROVIDERS[id].relay); }
 
   // Settings in localStorage (ed-ai): { provider, models: {provider: model id}, sealed: {provider: encrypted key} }.
   function aiRaw() { try { var s = JSON.parse(localStorage.getItem(AI_KEY)); return s && typeof s === 'object' ? s : {}; } catch (e) { return {}; } }
@@ -2704,6 +2809,7 @@
     '.ed-layers,.ed-layers ul{list-style:none;margin:0;padding:0}.ed-layers ul{padding-left:16px;border-left:1px solid var(--ed-line)}.ed-layers summary{display:flex;cursor:pointer}.ed-layers summary::before{content:"▸";width:16px;padding-top:7px}.ed-layers details[open]>summary::before{content:"▾"}.ed-layers li>.ed-layer{margin-left:16px}',
     '.ed-layer{flex:1;display:flex;justify-content:space-between;gap:8px;min-width:0;text-align:left;font:13px/1.4 system-ui,sans-serif;padding:6px 8px;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer}.ed-layer:hover{background:rgba(0,0,0,.07)}.ed-layer small{opacity:.7}',
     '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
+    '.ed-agent{display:grid;gap:10px;align-content:start}.ed-agent p{margin:0}.ed-agent textarea{width:100%;box-sizing:border-box}.ed-agent-ask{font-weight:600}.ed-agent-said{white-space:pre-wrap;overflow-wrap:anywhere}.ed-agent-err:empty{display:none}.ed-agent-err{color:#a3261b!important}.ed-agent-here{display:flex;gap:8px;align-items:baseline}.ed-agent-files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}.ed-agent-files li{display:flex;justify-content:space-between;gap:12px}.ed-agent-files code{overflow-wrap:anywhere}.ed-acts{display:flex;flex-wrap:wrap;gap:8px}',
     '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
     '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',

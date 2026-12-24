@@ -16,12 +16,13 @@ export const PROVIDERS = {
   opencode: {
     base: 'https://opencode.ai/inference/openai/v1', secret: 'OPENCODE_API_KEY', headers: bearer,
     // models.dev is the catalogue opencode reads: it says what is free, what is retired, and which
-    // models speak another API than /chat/completions (those carry provider.npm).
+    // models speak another API than /chat/completions (those carry provider.npm). Free ones are left
+    // out: opencode only answers those inside its own app.
     models: async () => {
       const d = await (await fetch('https://models.dev/api.json', { cf: { cacheTtl: 3600 } })).json();
       return freeFirst(Object.values(d.opencode?.models || {})
         .filter(m => m.status !== 'deprecated' && [undefined, '@ai-sdk/openai-compatible'].includes(m.provider?.npm) && (m.modalities?.output || ['text']).includes('text'))
-        .map(m => ({ id: m.id, name: m.name || m.id, free: !!m.cost && !+m.cost.input && !+m.cost.output })));
+        .map(m => ({ id: m.id, name: m.name || m.id, free: !!m.cost && !+m.cost.input && !+m.cost.output })).filter(m => !m.free));
     }
   },
   openrouter: {

@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { signSession, readSession, isAdmin, isEditable, isUpload, checkFile, repoPath } from './src/lib.js';
 import { annotate, syncComponents } from './src/annotate.mjs';
 import { aiAsk, aiModels, aiInfo } from './src/ai.js';
+import { agent, isOwner, agentMayChange } from './src/agent.js';
 
 const cfg = {
   pages: ['index.html', 'about.html'],
@@ -150,11 +151,50 @@ assert.match(annotate('<main><p>Hi</p><a class="ig" href="https://example.com"><
   answer(200, { opencode: { models: {
     a: { id: 'paid', name: 'Paid', cost: { input: 1, output: 1 } }, b: { id: 'gone', name: 'Gone', status: 'deprecated', cost: { input: 0, output: 0 } },
     c: { id: 'free', name: 'Free', cost: { input: 0, output: 0 } } } } });
-  assert.deepEqual((await aiModels({}, 'opencode')).map(m => [m.id, m.free]), [['free', true], ['paid', false]]);
+  assert.deepEqual((await aiModels({}, 'opencode')).map(m => [m.id, m.free]), [['paid', false]], 'opencode answers its free models only in its own app');
   globalThis.fetch = real;
   const env = { AI: { run: async () => ({ response: 'cf' }) } };
   assert.equal(await ask(env, 'cloudflare'), 'cf');
   assert.deepEqual(aiInfo(env).keys, ['cloudflare']);
+}
+
+// the agent: owner only, site content only, and only the previewed commit is published
+{
+  const env = { AGENT_OWNER: 'Owner@example.com', GITHUB_BRANCH: 'main', SITE_DIR: 'public' }, me = 'owner@example.com', id = 'abcdefghij', run = 'klmnopqrst';
+  assert.ok(isOwner(env, me)); assert.ok(!isOwner(env, 'editor@example.com')); assert.ok(!isOwner({}, me)); assert.ok(!isOwner({ AGENT_OWNER: '' }, ''));
+  for (const p of ['public/index.html', 'public/css/site.css', 'public/ne/about.html', 'i18n/ne.json']) assert.ok(agentMayChange(p, 'public'), p);
+  for (const p of ['.github/workflows/agent.yml', 'worker/index.js', 'wrangler.jsonc', 'package.json', 'scripts/i18n.mjs', 'public/editor.js', 'public/admin.html', 'public/../wrangler.jsonc', 'i18n/x/y.json', 'publicx/a'])
+    assert.ok(!agentMayChange(p, 'public'), p);
+  const calls = [];
+  let files = [{ filename: 'public/index.html', status: 'modified', additions: 1, deletions: 1 }], runs = [];
+  const gh = async (path, init = {}) => {
+    calls.push([init.method || 'GET', path, init.body && JSON.parse(init.body)]);
+    if (path.startsWith('git/ref/')) return { object: { sha: 'tip' } };
+    if (path.includes('/runs?')) return { workflow_runs: runs };
+    if (path.endsWith('/jobs')) return { jobs: [{ steps: [{ name: 'Install tools', status: 'completed', conclusion: 'success' }, { name: 'Claude is editing', status: 'in_progress' }] }] };
+    if (path.startsWith('compare/')) return { files, behind_by: 0, commits: [{ sha: 'tip', commit: { message: 'Agent: Do it\n\nDone.\n\nPreview: https://a-abcdefghij-site.me.workers.dev\n' } }] };
+    return { sha: 'merged' };
+  };
+  const go = (method, action, q, who = me) => agent(env, gh, method, action, q, who);
+  await assert.rejects(go('POST', undefined, { prompt: 'x' }, 'editor@example.com'), e => e.status === 403);
+  assert.equal(calls.length, 0, 'refused before GitHub is asked anything');
+  await assert.rejects(go('POST', undefined, { prompt: ' ' }), e => e.status === 400);
+  await assert.rejects(go('GET', undefined, { id: '../../x' }), e => e.status === 400);
+  const started = await go('POST', undefined, { prompt: 'Do it' });
+  assert.match(started.id, /^[a-z0-9]{10}$/); assert.deepEqual(calls.at(-1)[2], { ref: 'main', inputs: { ...started, prompt: 'Do it' } });
+  assert.equal((await go('GET', undefined, { id, run })).state, 'queued');
+  runs = [{ id: 1, display_title: `Agent ${id} ${run}`, status: 'in_progress' }];
+  assert.equal((await go('GET', undefined, { id, run })).step, 'Claude is editing');
+  runs = [{ id: 1, display_title: `Agent ${id} ${run}`, status: 'completed', conclusion: 'success' }];
+  const ready = await go('GET', undefined, { id, run });
+  assert.deepEqual([ready.state, ready.title, ready.summary, ready.preview, ready.sha], ['ready', 'Do it', 'Done.', 'https://a-abcdefghij-site.me.workers.dev', 'tip']);
+  await assert.rejects(go('POST', 'publish', { id, sha: 'older' }), e => e.status === 409);
+  files = [{ filename: 'public/a.html', previous_filename: 'worker/index.js' }];
+  await assert.rejects(go('POST', 'publish', { id, sha: 'tip' }), /may not change worker/);
+  assert.ok(!calls.some(c => c[1] === 'merges'));
+  files = [{ filename: 'public/index.html' }];
+  assert.equal((await go('POST', 'publish', { id, sha: 'tip' })).commit, 'merged');
+  assert.deepEqual(calls.find(c => c[1] === 'merges')[2].head, 'tip');
 }
 
 // the example site ships keyed

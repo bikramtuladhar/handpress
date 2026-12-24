@@ -54,6 +54,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Tips for each page, with a *Show me* button; opens by itself the first time a page is edited. |
 | **AI assistant** | One panel you can drag anywhere. Pick any block on the page (a heading, a card, a whole section, the empty canvas) and tell it what to do: **rewrite** the words in place (layout and keys kept), **redesign** it (layout may change), **build** new content inside it, or **add** a block after it. Every result shows as a preview *and* as HTML you can edit by hand before Apply, and **Edit HTML** opens any block's own HTML. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Choose [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. AI edits undo, draft and Save like any typed change. |
+| **Agent** | For the site's owner: describe a bigger change and [Claude Code](https://code.claude.com) makes it in the repository's files, in a GitHub job on the owner's own Claude subscription. The panel shows progress, a preview link and the changed files; nothing is live until **Publish**. See [The agent](#the-agent). |
 | **New pages** | With `newPages` on, **New page** makes an empty page (your head, header and footer around a blank canvas): click the canvas and build it section by section with AI, or start from a **starter kit** (landing page, studio / portfolio, the bakery example) as is or adapted by the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
 ![Duplicating and reordering list items](docs/images/lists.png)
@@ -146,12 +147,33 @@ them. Your build must read the edited words back before it regenerates the page.
 Names are lowercase letters, digits and dashes. `globalBlocks` still works: it is the same idea
 for a header and footer found by selector, one per page.
 
+## The agent
+
+Optional, Worker only. It runs on one person's Claude subscription, so only `AGENT_OWNER` sees it. Other
+editors cannot start it: a personal plan is not for serving other people.
+
+1. The repository must be private. Copy `docs/agent.yml` to `.github/workflows/agent.yml`, and write the
+   site's rules for the agent in `.github/agent.md`. The job expects content in `public/` (and
+   `i18n/*.json`) and an `npm run build`; adapt those lines if yours differ.
+2. Run `claude setup-token` and save the result as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. It
+   lasts a year. No API key is used: the job removes any it finds, and stops if the token fails.
+3. Add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and `"preview_urls": true` to the
+   Worker's config.
+4. Give the Worker's `GITHUB_TOKEN` “Actions: read and write” as well as Contents, and set the Worker
+   secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
+
+The job that runs Claude can only read the repository and has no Cloudflare token. A second job takes its
+patch, refuses anything but site content (no workflows, server code, config, or the editor itself),
+builds, and uploads a preview. Publish merges exactly the commit that was previewed. A preview link is
+hard to guess but open to anyone who has it.
+
 ## How it works
 
 | | |
 |---|---|
 | `src/annotate.mjs` | Run over your pages once. Adds `data-e` keys so the editor can match an element in the live page with the same element in the file. |
 | `src/editor.js` | The browser half. Fetches the page's **source**, keeps it as a second DOM, and applies each edit to both. |
+| `src/agent.js` | The Agent panel's back end: starts the GitHub job, reads its draft, publishes or discards it. |
 | `src/ai.js` | Passes AI requests on to a provider, for signed-in editors only. Part of the Worker. |
 | `src/worker.js` | The server half. Google sign-in, a strict allowlist, one commit per save. |
 

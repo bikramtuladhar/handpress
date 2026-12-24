@@ -8,6 +8,8 @@
     "src",
     "php",
     "scripts/cli.mjs",
+    "scripts/agent-check.mjs",
+    "docs/agent.yml",
     "README.md",
     "LICENSE"
   ],

@@ -8,12 +8,14 @@
  *   GET  /api/me
  *   GET  /api/file?path=    a file as GitHub currently has it, with its blob sha
  *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
+ *   /api/agent              the owner's coding agent (see agent.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
  */
 import { signSession, readSession, isAdmin, site, isEditable, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
 import { aiInfo, aiModels, aiAsk } from './ai.js';
+import { agent, isOwner } from './agent.js';
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -67,7 +69,7 @@ async function api(req, env, url) {
   const email = await readSession(/(?:^|;\s*)sess=([^;]+)/.exec(req.headers.get('cookie') || '')?.[1], env.SESSION_SECRET);
   if (!email || !isAdmin(email, env.ADMIN_EMAILS)) throw fail(401, 'Please sign in again');
 
-  if (route === 'GET /api/me') return json({ email });
+  if (route === 'GET /api/me') return json({ email, agent: isOwner(env, email) });
 
   if (route === 'GET /api/file') {
     const path = url.searchParams.get('path') || '';
@@ -81,6 +83,12 @@ async function api(req, env, url) {
   const aiKey = req.headers.get('x-ai-key') || '';
   if (route === 'GET /api/ai') return json({ models: await aiModels(env, url.searchParams.get('provider'), aiKey) });
   if (route === 'POST /api/ai') return json({ text: await aiAsk(env, await req.json(), aiKey) });
+
+  const ag = /^\/api\/agent(?:\/([a-z]+))?$/.exec(url.pathname);
+  if (ag && (req.method === 'GET' || req.method === 'POST')) {
+    const q = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await req.json();
+    return json(await agent(env, (path, init) => gh(env, path, init), req.method, ag[1], q, email));
+  }
 
   if (route === 'POST /api/save') {
     const { files, message } = await req.json();
@@ -105,7 +113,8 @@ async function gh(env, path, init = {}) {
     }
   });
   if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `GitHub ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  return r.json();
+  const text = await r.text();                            // some calls answer with no body
+  return text ? JSON.parse(text) : null;
 }
 
 // One commit for the whole save. Each text file carries the blob sha it was loaded at; if GitHub

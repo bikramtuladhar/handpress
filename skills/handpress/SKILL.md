@@ -132,6 +132,11 @@ encrypted in their browser. The PHP half has no relay, so there only OpenRouter 
 Pages generated from others (translations) go in `textPages` as well as `pages`: words only, and the
 site's build must read edited words back before regenerating.
 
+For bigger changes (new pages, layout, code) the owner can have Claude Code work on the repository from
+the site's **Agent** panel, on their own Claude subscription: see “The agent” in the README.
+
+`ai.providers` limits the AI panel to a list of provider ids.
+
 To let the owner add pages, set `"newPages": true` in `EDITOR` (PHP: `'new_pages' => true`): the
 bar gets **New page**, which makes an empty page around a `<main data-e-canvas>` canvas to build
 with AI or from a starter kit. For a site from nothing: `npx handpress blank public/index.html`,
