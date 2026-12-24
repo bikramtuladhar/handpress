@@ -1,5 +1,5 @@
 /**
- * The helper that starts by itself on a Mac:  handpress agent install | status | uninstall
+ * The helper that starts by itself on a Mac:  handpress connect, connect status, disconnect
  *
  * Everything is in ~/.handpress/agent: agent.json (the sites it serves), versions/<commit>, `current` (a link to
  * the one in use), a small start script and a log. macOS starts it at login and again if it stops (launchd, one
@@ -20,6 +20,13 @@ const wait = ms => new Promise(ok => setTimeout(ok, ms));
 const json = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const sh = (file, args, o = {}) => new Promise(ok => execFile(file, args, { maxBuffer: 1 << 24, ...o }, (e, out, err) => ok({ code: e ? e.code || 1 : 0, out: String(out), err: String(err) })));
 const newer = (a, b) => { const [x, y] = [a, b].map(v => String(v).split('-')[0].split('.').map(Number)); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+// "connect" and "disconnect" in the words of "agent": on a Mac the helper starts by itself from then on, elsewhere (or --once) it runs now.
+export function connectArgs(command, args, platform = process.platform) {
+  if (command === 'disconnect') return ['uninstall'];
+  const more = args.filter(a => a !== '--once');
+  return args[0] === 'status' ? ['status'] : platform === 'darwin' && more.length === args.length ? ['install', ...more] : more;
+}
+
 export const originOf = s => { const u = new URL(/^https?:/.test(s) ? s : 'https://' + s); if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new TypeError('Invalid URL'); return u.origin; };
 
 // The branch this copy was started from (npx and package.json both write it down), so that updates come from there, too.
@@ -56,7 +63,7 @@ export function service({ dir = path.join(os.homedir(), '.handpress/agent'), pli
   function npm() {                                         // npm comes with Node; under launchd there is no PATH to find it with
     const by = path.join(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js');
     const f = [process.env.npm_execpath, settings()?.npm, by, '/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js', '/usr/local/lib/node_modules/npm/bin/npm-cli.js'].find(f => f && /npm-cli\.js$/.test(f) && fs.existsSync(f));
-    if (!f) throw new Error('npm was not found. Install Node from nodejs.org, then run the install command again.');
+    if (!f) throw new Error('npm was not found. Install Node from nodejs.org, then run the connect command again.');
     return f;
   }
   /** Downloads a version beside the one in use, tries it, and only then switches to it. */
@@ -82,7 +89,7 @@ export function service({ dir = path.join(os.homedir(), '.handpress/agent'), pli
     for (let i = 0; i < 50 && !(await sh('launchctl', ['print', target])).code; i++) await wait(100);
   };
   async function install(sites, say = console.log, allow = []) {
-    if (process.platform !== 'darwin') throw new Error('Starting at login works on a Mac only. Here, run: handpress agent ' + sites.join(' '));
+    if (process.platform !== 'darwin') throw new Error('Starting at login works on a Mac only. Here, run: npx handpress@latest connect ' + sites.join(' '));
     const origins = [...new Set([...(settings()?.sites || []), ...sites.map(originOf)])];
     const now = await running();
     if (now && !now.service) throw new Error(`A helper is already running, probably in a Terminal window. Stop it there with Ctrl+C, then run this again.`);
@@ -92,13 +99,13 @@ export function service({ dir = path.join(os.homedir(), '.handpress/agent'), pli
     const to = await latest(); await take(to);
     const q = s => `'${s.replace(/'/g, `'\\''`)}'`, x = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     fs.writeFileSync(start, `#!/bin/sh
-# Starts Handpress's helper for the Agent panel. Made by "handpress agent install"; "handpress agent uninstall" removes it.
+# Starts Handpress's helper for the Agent panel. Made by "handpress connect"; "handpress disconnect" removes it.
 run() { [ -x "$1" ] && exec "$1" ${q(path.join(current, 'node_modules/handpress/scripts/cli.mjs'))} agent run ${q(dir)}; }
 run ${q(process.execPath)}
 run /opt/homebrew/bin/node
 run /usr/local/bin/node
 run "$(/bin/zsh -lic 'whence -p node' 2>/dev/null | tail -1)"
-echo "Node was not found. Install it from nodejs.org, then run the install command again."
+echo "Node was not found. Install it from nodejs.org, then run the connect command again."
 exit 1
 `, { mode: 0o755 });
     fs.writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>

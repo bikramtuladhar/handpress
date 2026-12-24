@@ -72,8 +72,8 @@ HTML; ask AI about the selected block in the side panel (style = only its look, 
 inside, edit = only the words, in = add inside, after = add below).
 AI is for AGENT_OWNER only and only with the Worker: the owner's own Claude Code, Codex or opencode account, each tool on its
 own screen in a terminal in the Agent panel (Chrome or Edge), run in Linux in the browser through a helper on the owner's computer:
-`npx handpress agent install <site>` once on a Mac (starts at login; also agent status, agent uninstall), or `npx handpress agent
-<site>` left running. It answers on that computer only. The site's text files are in /work there with the unsaved edits, plus
+`npx handpress@latest connect <site>` once on a Mac (starts at login; --once: only now; also connect status, disconnect); on
+other computers the same command, left running. It answers on that computer only. The site's text files are in /work there with the unsaved edits, plus
 AGENTS.md, CLAUDE.md, MEDIA.txt and .handpress/looking-at.md (page, selection). What the tool saves shows on the canvas, then
 Save (one commit), Edit it first or Discard. No relay in the Worker, no API key in the site. opencode also takes the owner's own
 key for another main provider (/connect); its free models are left out.

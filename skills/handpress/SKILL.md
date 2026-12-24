@@ -129,8 +129,8 @@ Pages generated from others (translations) go in `textPages` as well as `pages`:
 site's build must read edited words back before regenerating.
 
 AI is for the site's owner, on the Worker only: their own Claude Code, Codex or opencode, in a terminal in the **Agent**
-panel. Set `AGENT_OWNER` to their email, and have them run `npx handpress agent install https://their-site` once on their
-Mac (elsewhere `npx handpress agent https://their-site`, left running). The tool runs in Linux in their browser; the helper
+panel. Set `AGENT_OWNER` to their email, and have them run `npx handpress@latest connect https://their-site` once on their
+Mac (elsewhere the same command, left running). The tool runs in Linux in their browser; the helper
 is its internet connection and answers on that computer only. They sign in on the tool's own screen and see its changes
 on the page, to save, edit or discard: see “The agent” in the README. Chrome or Edge on a computer. Other editors, and
 sites on the PHP back end, have the editor without AI.

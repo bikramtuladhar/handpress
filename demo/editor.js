@@ -2582,7 +2582,7 @@
 
   /* --------------------------------------------------------------- agent */
   // The owner's own Claude Code, Codex or opencode, in its own terminal. It runs in this browser, in Linux, in a page
-  // served by "handpress agent" on the owner's own computer (src/agent/) and shown here in a frame. The site's files
+  // served by "handpress connect" on the owner's own computer (src/agent/) and shown here in a frame. The site's files
   // are in that Linux, too (editor-agent.js keeps them in step): your unsaved edits go in, and what the tool changes
   // shows over the canvas, to save as one commit, edit or discard. Meanwhile editing waits, so neither can
   // overwrite the other.
@@ -2716,7 +2716,7 @@
     if (AG.frame) AG.frame.remove();
     AG.up = false; workStop();
     AG.el.classList.remove('ed-agent-up');
-    var help = $('.ed-agent-help', AG.el), base = AGENT_CMD || 'npx handpress agent', mac = /Mac/.test(navigator.platform), left = '';
+    var help = $('.ed-agent-help', AG.el), base = AGENT_CMD || 'npx handpress@latest connect', old = /\bagent$/.test(base), mac = /Mac/.test(navigator.platform), left = '';
     try { left = localStorage.getItem('ed-agent-left'); } catch (e) { /* storage off */ }
     var command = function (cmd) {
       var copy = tool('Copy', 'Copy the command', function () { navigator.clipboard.writeText(cmd).then(function () { copy.textContent = 'Copied'; }); });
@@ -2729,10 +2729,10 @@
       if (AG.up) return;
       help.replaceChildren(h('p', { textContent: 'Claude Code, Codex or opencode runs here in a terminal, in a small Linux in this browser. A web page cannot give it an internet connection, so a small helper on this computer does that. The helper is not answering.' }),
         h('ol', { className: 'ed-guide' }, [
-          h('li', {}, [mac ? 'On this computer, open Terminal and run this once. From then on the helper starts by itself:' : 'On this computer, open a terminal and run:'].concat(command(base + (mac ? ' install ' : ' ') + location.origin))),
+          h('li', {}, [mac ? 'On this computer, open Terminal and run this once. From then on the helper starts by itself:' : 'On this computer, open a terminal and run:'].concat(command(base + (mac && old ? ' install ' : ' ') + location.origin))),
           h('li', { textContent: 'If the browser asks to reach apps or devices on this computer, choose Allow.' }),
           h('li', {}, [mac ? 'When it says it is running, ' : 'Leave that window open, then ', h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: 'Connect', on: { click: agentConnect } })])]),
-        mac ? h('details', {}, [h('summary', { textContent: 'Run it only this time, or see what is wrong' }), h('p', { textContent: 'Only this time (leave Terminal open):' })].concat(command(base + ' ' + location.origin), h('p', { textContent: 'Installed, but not answering? This says why:' }), command(base + ' status'))) : '',
+        mac ? h('details', {}, [h('summary', { textContent: 'Run it only this time, or see what is wrong' }), h('p', { textContent: 'Only this time (leave Terminal open):' })].concat(command(base + ' ' + location.origin + (old ? '' : ' --once')), h('p', { textContent: 'Installed, but not answering? This says why:' }), command(base + ' status'))) : '',
         left ? h('p', {}, ['Your tool changed something that is not saved yet. It is kept in this browser and comes back once you connect. ', h('button', { type: 'button', className: 'ed-textlink', textContent: 'Do not open this by itself', on: { click: function () { workLeft(false); AG.el.hidden = true; } } })]) : '',
         h('p', { className: 'ed-note', textContent: 'It works in Chrome and Edge, on this computer only.' }));
     }, 3000);

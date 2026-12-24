@@ -4,15 +4,16 @@
  *   handpress keys "<glob>" [--global "header, footer"]   add the keys the editor edits by
  *   handpress components "<glob>" [--sync] [--from page.html]   check that shared components match, or make them
  *   handpress blank <page.html> [--title "My site"] [--kit landing]   a new page to build with the editor's AI
- *   handpress agent install <https://your-site>  the same, starting by itself at login (Mac); agent status, agent uninstall
- *   handpress agent <https://your-site>          run on your own computer: the editor's AI, with your Claude Code, Codex or opencode
+ *   handpress connect <https://your-site>       run on your own computer: the editor's AI, with your Claude Code, Codex or opencode.
+ *                                               On a Mac it starts by itself from then on; --once: only now, in this window
+ *   handpress connect status | handpress disconnect   (before 0.23.0: agent install, agent, agent status, agent uninstall; they still work)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const [command, ...rest] = process.argv.slice(2);
+let [command, ...rest] = process.argv.slice(2);
 
 // The starter kits live in editor.js (the editor offers them on an empty canvas); one copy, read from there.
 const kits = () => JSON.parse(fs.readFileSync(path.join(here, '..', 'src', 'editor.js'), 'utf8').split('/*starters*/')[1].split('/*end*/')[0]);
@@ -21,11 +22,17 @@ const usage = () => {
   console.error(`handpress install <site-directory> [--php]
 handpress keys "<glob>" [--global "header, footer"]
 handpress components "<glob>" [--sync] [--from page.html]
-handpress agent install <https://your-site> | status | uninstall
-handpress agent <https://your-site> [another address] [--allow=<your company's gateway for Claude Code>]
+handpress connect <https://your-site> [another address] [--once] [--allow=<your company's gateway for Claude Code>]
+handpress connect status
+handpress disconnect
 handpress blank <page.html> [--title "My site"] [--kit ${kits().map(k => k.id).join('|')}]`);
   process.exit(1);
 };
+
+if (command === 'connect' || command === 'disconnect') {
+  const { connectArgs } = await import('../src/agent/service.mjs');
+  rest = connectArgs(command, rest); command = 'agent';
+}
 
 if (command === 'install') {
   const dest = rest.find(a => !a.startsWith('--'));
@@ -139,7 +146,7 @@ a { color: var(--accent); }
     if (what === 'install') {                          // starts by itself from now on (Mac)
       if (!sites[1]) usage();
       const r = await service().install(sites.slice(1), console.log, allow);
-      console.log(`Handpress ${r.version} is running, and starts by itself when you log in.\nIt serves ${r.sites.join(' and ')}. Open the Agent panel there, in Chrome or Edge on this computer.\nYou can close this window. New versions: press Update in the panel. To remove it: the same command with "uninstall" in place of "install" and the address.`);
+      console.log(`Handpress ${r.version} is running, and starts by itself when you log in.\nIt serves ${r.sites.join(' and ')}. Open the Agent panel there, in Chrome or Edge on this computer.\nYou can close this window. New versions: press Update in the panel. To remove it: npx handpress@latest disconnect`);
     } else if (what === 'status') {
       const r = await service().status();
       if (!r.installed) console.log(r.running ? 'Not installed. A helper is running in a Terminal window.' : 'Not installed.');

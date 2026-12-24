@@ -1,5 +1,5 @@
 /**
- * The owner's Mac half of the Agent panel:  handpress agent https://your-site
+ * The owner's Mac half of the Agent panel:  handpress connect https://your-site
  *
  * The editor shows this server's page in a frame. That page boots Linux in the browser (unkernel) and
  * runs Claude Code, Codex or opencode in it, on the owner's own plan. A browser cannot open plain
