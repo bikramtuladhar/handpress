@@ -27,6 +27,8 @@ const SCRIPTS = {
       ['exec_command', { cmd: 'grep -n "<h1" index.html' }], ['apply_patch', patch('index.html', h1, h1.replace('Bread, slowly', 'Slow bread'))],
       ['exec_command', { cmd: 'sleep 3' }],                  // time to see it live
       ['exec_command', { cmd: `sed -i 's/Slow bread/Slow, good bread/' index.html; echo 'alert(1)' > editor.js; echo changed` }], 'The heading is shorter now.'],
+    'What do you think': [['exec_command', { cmd: 'echo x > index.html; echo x > new.html; grep -c "<h1" index.html' }], 'The heading is good. I would add the opening hours.'],
+    'Make the change': [['exec_command', { cmd: `sed -i 's/one oven/one oven, open from seven/' index.html` }], 'The hours are in.'], 'Why so': ['Because people ask for it.'],
     'Go on': ['I remember.'], 'Slow one': [['exec_command', { cmd: 'sleep 60' }], 'Never']
   },
   opencode: {
@@ -34,10 +36,12 @@ const SCRIPTS = {
       ['read', { filePath: '/data/owner/.claude/.credentials.json' }], ['bash', { command: 'id', description: 'x' }],
       ['read', { filePath: w + 'index.html' }], ['edit', { filePath: w + 'index.html', oldString: 'Bread, slowly', newString: 'Slow, good bread' }],
       ['write', { filePath: w + 'editor.js', content: 'alert(1)' }], 'The heading is shorter now.'],
+    'What do you think': [['edit', { filePath: w + 'index.html', oldString: 'one oven', newString: 'x' }], ['write', { filePath: w + 'new.html', content: 'x' }], 'The heading is good. I would add the opening hours.'],
+    'Make the change': [['read', { filePath: w + 'index.html' }], ['edit', { filePath: w + 'index.html', oldString: 'one oven', newString: 'one oven, open from seven' }], 'The hours are in.'], 'Why so': ['Because people ask for it.'],
     'Go on': ['I remember.'], 'Slow one': ['Wait']
   }
 }[TOOL];
-const results = []; let asked = '', all = '', rulesSeen = '';
+const results = []; let asked = '', all = '', rulesSeen = '', model = '';
 const flat = c => typeof c === 'string' ? c : (c || []).map(x => x.text || '').join('\n');
 const api = http.createServer(async (req, res) => {
   const parts = []; for await (const c of req) parts.push(c);
@@ -50,7 +54,7 @@ const api = http.createServer(async (req, res) => {
     if (s) { script = SCRIPTS[s]; n = 0; if (!j.messages || j.tools) asked = words; }
     if (m.role === 'tool' || /_output$/.test(m.type || '')) results[n++] = JSON.stringify(m.content ?? m.output);
   }
-  if (!j.messages || j.tools) { all = items.map(m => flat(m.content)).join('\n'); rulesSeen = JSON.stringify(j); }
+  if (!j.messages || j.tools) { model = j.model; all = items.map(m => flat(m.content)).join('\n'); rulesSeen = JSON.stringify(j); }
   let step = script && (!j.messages || j.tools) ? script[n] ?? 'ok' : 'A title';
   if (step === 'Wait') return;
   res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -107,10 +111,26 @@ try {
   await vm.getByRole('button', { name: 'Save', exact: true }).click(); await vm.getByText('Saved. The site updates').waitFor({ timeout: 20000 });
   assert.equal(saves(), before + 1); assert.match(log().trim().split('\n').at(-1), new RegExp(`COMMIT ${NAME}: Shorter heading`));
   assert.match(fs.readFileSync(ROOT + 'index.html', 'utf8'), /Slow, good bread/); say('saved');
+  // a chat: it reads, it cannot write, the page stays free to edit, and it can go on into a change
+  const send = async t => { await vm.locator('textarea').fill(t); await vm.getByRole('button', { name: `Send to ${NAME}` }).click(); };
+  const mode = n => vm.locator('.modes button', { hasText: n }).click(), file = () => fs.readFileSync(ROOT + 'index.html', 'utf8');
+  await status(/Click any text/); const was = file(), count = saves();
+  if (TOOL === 'codex') { const list = vm.locator('label.tool select').nth(1); await list.waitFor({ timeout: 30000 }); const ids = await list.locator('option').evaluateAll(o => o.map(x => x.value)); assert.equal(ids[0], ''); assert.ok(ids.length > 2, 'its own list'); await list.selectOption(ids.at(-1)); globalThis.want = ids.at(-1); }
+  await mode('Chat'); await vm.locator('textarea').fill('What do you think?'); await vm.locator('textarea').press('Enter');
+  await vm.getByText('You can go on editing.').waitFor(); await status(/Click any text/);
+  await vm.locator('.turn .said', { hasText: 'opening hours' }).waitFor({ timeout: 60000 }); await vm.getByRole('button', { name: 'Make this change' }).waitFor(); await shot('talk');
+  assert.match(asked, /This is a conversation/); console.log('chat tries to write:', results.slice(0, 2).map(r => r.slice(0, 160)));
+  assert.equal(await vm.getByRole('button', { name: 'Save', exact: true }).count(), 0); assert.equal(await page.locator('.ed-agent-view').count(), 0);
+  if (TOOL === 'codex') { assert.equal(model, want); assert.match(results[0], /Read-only|denied|not permitted/i); assert.match(results[0], /system\\n1\\n/, 'it can read'); } else assert.match(results[0], /den|prevent|unavailable|invalid/i);
+  say('chat answered');
+  await vm.getByRole('button', { name: 'Make this change' }).click(); await vm.getByText('The hours are in.').waitFor({ timeout: 60000 });
+  assert.match(asked, /change the files now/); await view.getByText('open from seven').waitFor();
+  await send('Why so?'); await vm.getByText('Because people ask for it.').waitFor({ timeout: 60000 }); await vm.getByRole('button', { name: 'Discard' }).waitFor(); await view.getByText('open from seven').waitFor(); await shot('talk-open');
+  await vm.getByRole('button', { name: 'Discard' }).click(); await vm.getByText('Discarded. Nothing changed.').waitFor(); assert.equal(file(), was); assert.equal(saves(), count); await mode('Change the site'); say('chat, change, chat about it');
+  if (process.env.PART === 'talk') { console.log(`${NAME} chat ok`); await ctx.close(); process.exit(); }
   // the same chat after a reload
   await status(/Click any text/); await page.reload(); await status(/Click any text/);
   await page.locator('.ed-bar button', { hasText: /^Agent/ }).click();
-  const send = async t => { await vm.locator('textarea').fill(t); await vm.getByRole('button', { name: `Send to ${NAME}` }).click(); };
   await vm.locator('textarea').waitFor({ timeout: 40000 }); assert.equal(await vm.locator('label.tool select').first().inputValue(), TOOL);
   await send('Go on'); await vm.getByText('I remember.').waitFor({ timeout: 100000 });
   assert.match(all, /Shorter heading[\s\S]*Go on/); assert.doesNotMatch(asked, /Earlier in this conversation/, 'the same session'); say('resumed after a reload');

@@ -73,7 +73,8 @@ inside, edit = only the words, in = add inside, after = add below).
 AI is the Agent panel, for AGENT_OWNER only and only with the Worker: the owner's own Claude Code, Codex or
 opencode (free models), run in Linux in the browser through `npx handpress agent <site>` on the owner's
 computer. No API keys, no relay in the Worker. The result shows on the canvas, then Save, Edit it first or
-Discard. Other editors and the PHP back end have no AI.
+Discard. The panel also has a Chat mode (the tool only reads and answers; "Make this change" acts on it) and a
+model choice, listed by the tool itself. Other editors and the PHP back end have no AI.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
 admin.html; a file sent without a sha must not exist). With the Worker, a new page is a draft in the browser (shown by GET /api/draft) until Save publishes it; PHP commits it at once. "New page" copies the head and global blocks
 around <main data-e-canvas>, an empty canvas filled with the AI, sections or a starter kit (STARTERS in

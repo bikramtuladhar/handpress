@@ -130,7 +130,8 @@ site's build must read edited words back before regenerating.
 
 AI is for the site's owner, on the Worker only: Claude Code, Codex or opencode, on the owner's own plan
 (opencode: free models), running in the owner's browser. Set `AGENT_OWNER` to their email, and have them run
-`npx handpress agent https://their-site` on their computer: see “The agent” in the README. Other editors, and
+`npx handpress agent https://their-site` on their computer: see “The agent” in the README. The panel
+can change the site or only chat about it, and lists the models each tool offers. Other editors, and
 sites on the PHP back end, have the editor without AI.
 
 To let the owner add pages, set `"newPages": true` in `EDITOR` (PHP: `'new_pages' => true`): the

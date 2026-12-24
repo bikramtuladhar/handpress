@@ -59,7 +59,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Page settings** | Title, meta description, and the text shown when the page is shared. |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Short help by task (add, arrange, style, AI, pages, saving), with buttons that take you there, and your own tips for each page with *Show me*. A three-line welcome shows once. |
-| **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser. No API keys. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
+| **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser. No API keys. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel, or choose **Chat** there to talk it through first. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
 | **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas). It is a draft that only you see, in this browser, until you tick it in **Save** (with the PHP back end it is published at once). Click the canvas to start from a **starter kit** (landing page, studio / portfolio, the bakery example), a section, or a description for the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
 ![The Agent’s version of a heading, before saving it](docs/images/agent.png)
@@ -193,6 +193,13 @@ editors, and sites on the PHP back end, have the editor without AI.
 3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, choose a
    tool, and sign in once (Claude Code and Codex). The browser keeps the tool and the sign-in. Change the
    tool at any time under **Works with**; a chat goes on where it was.
+
+The panel has two modes. **Change the site** edits a copy, and you see the result before saving it. **Chat** is a
+conversation: the tool reads the site and answers, cannot write anything, and you can go on editing meanwhile.
+**Make this change** then does what you talked about. Both are the same chat, so you can switch at any time.
+
+Under **Model** you choose from what the tool itself offers: Claude Code lists the models of your plan, Codex its
+own catalogue, opencode its free ones. **Default** leaves the choice to the tool.
 
 opencode's free models come from several companies. By default it uses one that, by
 [opencode's terms](https://opencode.ai/docs/zen/#privacy), does not keep or train on what it is sent. Those

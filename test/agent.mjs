@@ -33,9 +33,12 @@ const SCRIPTS = {
     ['Read', { file_path: w + 'style.css' }], ['Edit', { file_path: w + 'style.css', old_string: ':root {', new_string: '.logo{display:inline-block;width:40px;height:40px;background:#f00;-webkit-mask:var(--ic) center/contain no-repeat;mask:var(--ic) center/contain no-repeat}.here{--ic:url(loaf.svg)}.new{--ic:url("yt.svg")}\n:root {' }],
     ['Read', tell.heading], ['Edit', { ...tell.heading, old_string: '</main>', new_string: '<p><a class="logo here" href="https://www.youtube.com/"></a><a class="logo new" href="https://www.youtube.com/"></a><a class="logo" style="--ic:url(loaf.svg)" href="https://www.youtube.com/"></a><img class="pic" src="yt.svg" alt="" width="40" height="40"></p></main>' }], 'The logo is in.'],
   'Slow one': [['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Any morning.', new_string: 'Any evening.' }], ['Wait'], 'Never'],
+  'What do you think': [['Edit', { ...tell.heading, old_string: 'Any morning.', new_string: 'x' }], ['Write', { file_path: w + 'new.html', content: 'x' }], 'I would add the opening hours.'],
+  'Make the change': [['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Any morning.', new_string: 'Any morning from seven.</p><p>Closed on Monday.' }], 'The hours are in.'],
+  'Also Tuesday': [['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Closed on Monday.', new_string: 'Closed on Monday and Tuesday.' }], 'Tuesday, too.'],
   'This text': [['Read', { ...tell.heading, limit: 30 }], 'I looked at it.']
 };
-const results = []; let asked = '', sent = '';
+const results = []; let asked = '', sent = '', model = '';
 const api = http.createServer(async (req, res) => {
   let b = ''; for await (const c of req) b += c;
   const j = b ? JSON.parse(b) : {};
@@ -45,7 +48,7 @@ const api = http.createServer(async (req, res) => {
   for (const m of j.messages) {
     if (m.role !== 'user') continue;
     const s = Object.keys(SCRIPTS).find(k => words(m).includes(k));
-    if (s) { script = SCRIPTS[s]; n = 0; if ((j.tools || []).length) { asked = words(m); sent = j.messages.map(words).join('\n'); } }
+    if (s) { script = SCRIPTS[s]; n = 0; if ((j.tools || []).length) { model = j.model; asked = words(m); sent = j.messages.map(words).join('\n'); } }
     if (Array.isArray(m.content)) for (const c of m.content) if (c.type === 'tool_result') { n++; results[n - 1] = JSON.stringify(c.content); }
   }
   const step = (j.tools || []).length && script ? script[n] : 'ok';
@@ -190,7 +193,7 @@ assert.match(await (compact ? page.mainFrame() : page.frame({ name: 'ed-canvas' 
 if (compact) { await agentBtn(page).click(); await vm.locator('textarea').waitFor({ timeout: 30000 }); }
 
 await send('Slow one');
-await view.getByText('Any evening.').waitFor();             // on the page while Claude still works
+await view.getByText('Any evening.').waitFor().catch(async e => { await shot(page, 'agent-fail'); console.log('PANEL', (await vm.locator('main').innerText()).slice(-300), results.slice(0, 2).map(r => r.slice(0, 700)), await page.locator('.ed-agent-view').count()); throw e; });             // on the page while Claude still works
 assert.equal(await view.locator('[data-ed-now]').textContent(), 'Any evening.');
 assert.ok(await view.locator('[data-ed-now]').evaluate(n => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'scrolled to it');
 await shot(page, 'agent-live');
@@ -205,6 +208,23 @@ assert.equal(await page.locator('.ed-agent-view').count(), 0);
 assert.equal(saves(), before + 1);
 await shot(page, 'agent-4');
 console.log('stop, discard ok');
+
+// chat: Claude reads and answers, cannot write, and the page stays free to edit
+{ const was = local('index.html'), list = vm.locator('label.tool select').nth(1), mode = n => vm.locator('.modes button', { hasText: n }).click();
+  await vm.getByRole('button', { name: 'New chat' }).click(); await list.waitFor({ timeout: 30000 }); await shot(page, 'agent-models');
+  assert.deepEqual((await list.locator('option').allInnerTexts()).slice(0, 2), ['Default', 'Opus']); await list.selectOption('sonnet'); await vm.getByText(/^Sonnet \d/).waitFor();
+  await mode('Chat'); await vm.locator('textarea').fill('What do you think?'); await vm.locator('textarea').press('Enter');
+  await vm.getByText('You can go on editing.').waitFor(); await status(page, /Click any text/);
+  await vm.locator('.turn .said', { hasText: 'opening hours' }).waitFor({ timeout: 20000 }); await vm.getByRole('button', { name: 'Make this change' }).waitFor(); await shot(page, 'agent-talk');
+  assert.match(model, /sonnet/); assert.match(asked, /This is a conversation/); for (const i of [0, 1]) assert.match(results[i], /No such tool|not enabled|denied|unavailable/i, results[i]);
+  assert.equal(await vm.getByRole('button', { name: 'Save', exact: true }).count(), 0); assert.equal(await page.locator('.ed-agent-view').count(), 0);
+  await vm.getByRole('button', { name: 'Make this change' }).click(); await vm.getByText('The hours are in.').waitFor({ timeout: 20000 }); assert.match(asked, /change the files now/);
+  await view.getByText('Any morning from seven.').waitFor();
+  // the new element got its key, so the file was written again: the next request must still get it whole
+  await mode('Change the site'); await send('Also Tuesday'); await vm.getByText('Tuesday, too.').waitFor({ timeout: 20000 }); assert.doesNotMatch(results.slice(0, 2).join(), /NUL|error/); await view.getByText('Closed on Monday and Tuesday.').waitFor();
+  await vm.getByRole('button', { name: 'Discard' }).click(); await vm.getByText('Discarded. Nothing changed.').waitFor();
+  assert.equal(local('index.html'), was); await mode('Change the site'); await list.selectOption('');
+  await vm.getByRole('button', { name: 'Earlier chats' }).click(); await vm.locator('.list .open').nth(1).click(); console.log('chat, models, then a change ok'); }
 
 // the chat is still there after a reload, and Claude remembers it
 const back = async () => { await page.reload(); await status(page, /Click any text/); await agentBtn(page).click(); await vm.locator('textarea').waitFor({ timeout: 30000 }); };

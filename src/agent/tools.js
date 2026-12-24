@@ -3,12 +3,12 @@
  * that runs in this browser. None of them uses an API key: Claude Code and Codex sign in to the owner's
  * own plan, and opencode offers free models without an account.
  *
- * ask() runs one request: what the tool says on the way goes to on.step, on.session is the chat's own name in the
+ * ask() runs one request; with talk it can only read. What the tool does on the way goes to on.step, what it says to on.said, on.session is the chat's own name in the
  * tool, on.touched means that files may have changed, and it ends with { answer, bad, gone }. gone: the tool no longer has this chat, so it must be told again.
+ * list() gives the models the tool itself offers this account: { id, name, about }, the first being its own choice.
  */
 const text = new TextDecoder(), bytes = new TextEncoder();
 const parsed = l => { try { return JSON.parse(l); } catch { return null; } };
-const short = s => s.trim().replace(/\s+/g, ' ').slice(0, 160);
 const local = p => String(p || '').replace(/^\/work\//, '');
 const NPM = 'https://registry.npmjs.org/';
 const HOME = '/data/owner', PORT = 4096;
@@ -28,6 +28,10 @@ export function makeTools({ conf, spawn, run }) {
     return { code: end.code, err };
   }
 
+  // Asks a tool for its models. It stops for a request (hush), so that two of them never run at once.
+  const look = async (t, args, input, line) => { const me = t.looking = {}; const late = setTimeout(() => { me.stop = true; me.proc?.kill('SIGTERM'); }, 60000); try { await follow(me, t.main.split('/').pop(), args, { env: t.vars }, input, line); } finally { clearTimeout(late); if (t.looking === me) t.looking = null; } };
+  const hush = t => { if (t.looking) { t.looking.stop = true; t.looking.proc?.kill('SIGTERM'); } };
+
   const claude = {
     id: 'claude', name: 'Claude Code', by: 'Claude', plan: 'Your Claude subscription', size: 165,
     version: '2.1.358', bytes: 165077512, url: v => `${NPM}@anthropic-ai/claude-code-linux-arm64-musl/-/claude-code-linux-arm64-musl-${v}.tgz`,
@@ -45,19 +49,30 @@ export function makeTools({ conf, spawn, run }) {
     },
     signOut() { return run('claude', ['auth', 'logout'], { env: this.vars }); },
     forget(id) { return run('sh', ['-c', `rm -f ${HOME}/.claude/projects/*/${id}.jsonl`]); },
-    async ask({ prompt, rules, session, me, on }) {
-      const STEP = { Read: 'Reading', Edit: 'Changing', Write: 'Writing', Glob: 'Looking for files', Grep: 'Searching the site' }, edits = new Set();
-      let answer = '', bad = '';
+    async list() {
+      let got = null;
+      await look(this, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', ''],
+        JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n', l => { got = parsed(l)?.response?.response?.models || got; });
+      return (got || []).filter(m => m.value).map(m => ({ id: m.value === 'default' ? '' : m.value, name: m.value === 'default' ? 'Default' : m.displayName || m.value, about: String(m.description || '').replace(/ · \$.*$/, '') }));
+    },
+    async ask({ prompt, rules, session, model, talk, me, on }) {
+      hush(this);
+      const STEP = { Read: 'Reading', Edit: 'Changing', Write: 'Writing', Glob: 'Looking for files', Grep: 'Searching the site' }, edits = new Set(), may = talk ? 'Read,Glob,Grep' : 'Read,Edit,Write,Glob,Grep';
+      let answer = '', bad = '', saying = '';
       const end = await follow(me, 'claude', ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
         '--strict-mcp-config', '--setting-sources', '', '--settings', '{"cleanupPeriodDays":3650}', '--append-system-prompt', rules,
-        '--tools', 'Read,Edit,Write,Glob,Grep', '--allowedTools', 'Read,Edit,Write,Glob,Grep', '--disallowedTools', 'Read(//data/**),Edit(//data/**),Read(//proc/**),Read(//home/**),Read(//root/**)',
+        '--tools', may, '--allowedTools', may, ...(talk ? ['--include-partial-messages'] : []), ...(model ? ['--model', model] : []), '--disallowedTools', 'Read(//data/**),Edit(//data/**),Read(//proc/**),Read(//home/**),Read(//root/**)',
         ...(session ? ['--resume', session] : [])], { env: this.vars }, prompt, l => {
         const e = parsed(l); if (!e) return;
         if (e.session_id && !/No conversation found/.test(JSON.stringify(e.errors || e.result || ''))) on.session(e.session_id);
+        if (e.type === 'stream_event') {
+          if (e.event?.type === 'message_start') saying = '';
+          if (e.event?.delta?.type === 'text_delta') on.said(saying += e.event.delta.text);
+        }
         if (e.type === 'assistant') for (const c of e.message?.content || []) {
           if (c.type === 'tool_use' && /^(Edit|Write)$/.test(c.name)) edits.add(c.id);
           if (c.type === 'tool_use') { const f = local(c.input?.file_path); on.step((STEP[c.name] || 'Working') + (f && STEP[c.name] ? ' ' + f : '')); }
-          else if (c.type === 'text' && c.text.trim()) on.step(short(c.text));
+          else if (c.type === 'text' && c.text.trim()) on.said(c.text);
         }
         if (e.type === 'user' && Array.isArray(e.message?.content)) for (const c of e.message.content) if (c.type === 'tool_result' && !c.is_error && edits.has(c.tool_use_id)) on.touched();
         if (e.type === 'result') { answer = e.result || ''; if (e.is_error) bad = answer || 'Claude stopped before it finished.'; }
@@ -97,6 +112,12 @@ env_key = "PRETEND_KEY"
 "/work" = "write"
 [permissions.site.network]
 enabled = false
+[permissions.look.filesystem]
+":minimal" = "read"
+"/data/codex" = "read"
+"/work" = "read"
+[permissions.look.network]
+enabled = false
 [analytics]
 enabled = false
 [features]
@@ -107,15 +128,22 @@ shell_snapshot = false
     async signedIn() { const r = await run('codex', ['login', 'status'], { env: this.vars }); return r.exitCode === 0; },
     signOut() { return run('codex', ['logout'], { env: this.vars }); },
     forget(id) { return run('sh', ['-c', `find ${HOME}/.codex/sessions -name '*${id}.jsonl' -exec rm -f {} +`]); },
-    async ask({ prompt, rules, session, me, on }) {
-      let answer = '', bad = '';
-      const end = await follow(me, 'codex', ['exec', '--json', '--skip-git-repo-check', '-c', 'developer_instructions=' + JSON.stringify(rules), ...(session ? ['resume', session] : []), '-'], { env: this.vars }, prompt, l => {
+    async list() {
+      let all = '';
+      await look(this, ['debug', 'models'], '', l => { all += l + '\n'; });
+      const got = (parsed(all)?.models || []).filter(m => m.visibility === 'list').sort((a, b) => a.priority - b.priority).map(m => ({ id: m.slug, name: m.display_name || m.slug, about: m.description || '' }));
+      return got.length ? [{ id: '', name: 'Default', about: 'Codex picks its recommended model.' }, ...got] : [];
+    },
+    async ask({ prompt, rules, session, model, talk, me, on }) {
+      hush(this);
+      let answer = '', bad = '';                             // the permissions are said each time: a resumed chat keeps its last ones
+      const end = await follow(me, 'codex', ['exec', '--json', '--skip-git-repo-check', '-c', `default_permissions="${talk ? 'look' : 'site'}"`, ...(model ? ['-c', 'model=' + JSON.stringify(model)] : []), '-c', 'developer_instructions=' + JSON.stringify(rules), ...(session ? ['resume', session] : []), '-'], { env: this.vars }, prompt, l => {
         const e = parsed(l), i = e?.item; if (!e) return;
         if (e.type === 'thread.started') on.session(e.thread_id);
         if (e.type === 'item.started' && i.type === 'command_execution') on.step(/\b(sed -i|apply_patch|tee|cat >|>)/.test(i.command) ? 'Changing files' : /\b(rg|grep|find|ls)\b/.test(i.command) ? 'Searching the site' : 'Reading the site’s files');
         if (e.type === 'item.started' && i.type === 'file_change') on.step('Changing ' + (i.changes || []).map(c => local(c.path)).join(', '));
         if (e.type === 'item.completed' && (i.type === 'command_execution' || i.type === 'file_change')) on.touched();
-        if (e.type === 'item.completed' && i.type === 'agent_message') { answer = i.text || ''; on.step(short(answer)); }
+        if (e.type === 'item.completed' && i.type === 'agent_message') { answer = i.text || ''; on.said(answer); }
         if (e.type === 'turn.failed') bad = e.error?.message || 'Codex stopped before it finished.';
       });
       return finish(this, end, answer, bad, session && /no rollout found|thread\/resume failed/i.test(end.err));
@@ -135,6 +163,7 @@ shell_snapshot = false
     env: t => ({ PATH: `${bin(t)}:/usr/bin:/bin`, LD_LIBRARY_PATH: `${bin(t)}/usr/lib`, HOME, LANG: 'C.UTF-8', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1',
       OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: 'disabled', autoupdate: false, enabled_providers: [conf.test ? 'pretend' : 'opencode'],
         permission: { '*': 'deny', read: 'allow', edit: 'allow', write: 'allow', glob: 'allow', grep: 'allow', list: 'allow', external_directory: 'deny' },
+        agent: { talk: { mode: 'primary', permission: { '*': 'deny', read: 'allow', glob: 'allow', grep: 'allow', list: 'allow' } } },
         ...(conf.test ? { provider: { pretend: { npm: '@ai-sdk/openai-compatible', options: { baseURL: conf.test.api + '/v1', apiKey: 'x' }, models: { pretend: { name: 'Pretend' } } } } } : {}) }) }),
     prepare() { this.up().catch(() => {}); },               // start early; ask() waits for it
     up() {
@@ -144,7 +173,7 @@ shell_snapshot = false
         for (const o of [p.stdout, p.stderr]) o.pipeTo(new WritableStream({ write(b) { said = (said + text.decode(b)).slice(-600); } })).catch(() => {});
         p.ended.then(() => { over = true; if (this.server === p) this.starting = this.server = null; });
         for (let i = 0; i < 90 && !over; i++) {
-          if (/"healthy":true/.test((await this.get('/global/health', 3)).stdout)) return this.models = await this.list();
+          if (/"healthy":true/.test((await this.get('/global/health', 3)).stdout)) return this.models = await this.free();
           await new Promise(ok => setTimeout(ok, 1000));
         }
         p.kill('SIGTERM');
@@ -153,7 +182,8 @@ shell_snapshot = false
     },
     rest() { this.server?.kill('SIGTERM'); this.server = this.starting = null; },
     get(path, wait = 20) { return run('wget', ['-q', '-T', String(wait), '-O', '-', api + path], {}); },
-    async list() {
+    list() { return this.up(); },                          // they come with its start
+    async free() {
       let all;                                             // slow the first time, and slower on a busy computer
       for (let i = 0; i < 3 && !all; i++) all = parsed((await this.get('/config/providers', 60)).stdout)?.providers?.[0]?.models;
       if (!all) throw new Error('opencode did not say which models it has. Try again.');
@@ -163,7 +193,7 @@ shell_snapshot = false
     },
     async signedIn() { return true; },
     async forget(id) { await this.up(); return run('sh', ['-c', `printf 'DELETE /session/${id} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' | nc -w 10 127.0.0.1 ${PORT}`]); },
-    async ask({ prompt, rules, session, model, me, on }) {
+    async ask({ prompt, rules, session, model, talk, me, on }) {
       if (!this.models) on.step('Starting opencode. This takes up to a minute, once.');
       await this.up();
       if (me.stop) return {};
@@ -171,7 +201,7 @@ shell_snapshot = false
       if (!pick) throw new Error('opencode offers no free model right now. Try again later, or choose another tool.');
       if (!session) session = parsed((await run('wget', ['-q', '-T', '30', '-O', '-', ...JSON_BODY, '--post-data', '{}', api + '/session'], {})).stdout)?.id;
       if (!/^ses_\w+$/.test(session || '')) throw new Error('opencode did not start a chat. Try again.');
-      const STEP = { read: 'Reading', edit: 'Changing', write: 'Writing', glob: 'Looking for files', grep: 'Searching the site', list: 'Looking for files' }, seen = new Set();
+      const STEP = { read: 'Reading', edit: 'Changing', write: 'Writing', glob: 'Looking for files', grep: 'Searching the site', list: 'Looking for files' }, seen = new Set(), texts = {};
       on.session(session);
       let answer = '', bad = '', said = null;
       // events run beside the request; stopping also tells the server to stop
@@ -185,11 +215,13 @@ wait $R; C=$?
 sleep 1; kill $E 2>/dev/null
 [ $C = 0 ] || cat /tmp/said.err >&2
 echo; echo "SAID $(tr -d '\\n' < /tmp/said.json)"
-exit $C`], { env: this.vars }, JSON.stringify({ model: { providerID: conf.test ? 'pretend' : 'opencode', modelID: pick.id }, system: rules, parts: [{ type: 'text', text: prompt }] }), l => {
+exit $C`], { env: this.vars }, JSON.stringify({ model: { providerID: conf.test ? 'pretend' : 'opencode', modelID: pick.id }, ...(talk ? { agent: 'talk' } : {}), system: rules, parts: [{ type: 'text', text: prompt }] }), l => {
         if (l.startsWith('SAID ')) { said = parsed(l.slice(5)); return; }
         const e = l.startsWith('data: ') && parsed(l.slice(6)), part = e?.properties?.part;
         if (!e || (part?.sessionID || e.properties?.sessionID) !== session) return;
         if (e.type === 'session.error') bad = e.properties.error?.data?.message || 'opencode stopped before it finished.';
+        if (e.type === 'message.part.updated' && part.type === 'text') texts[part.id] ??= '';
+        if (talk && e.type === 'message.part.delta' && e.properties.field === 'text' && e.properties.partID in texts) on.said(texts[e.properties.partID] += e.properties.delta);
         if (e.type !== 'message.part.updated' || part.type !== 'tool' || !part.state?.input) return;
         const f = local(part.state.input.filePath), key = part.callID + part.state.status;
         if (seen.has(key)) return; seen.add(key);
