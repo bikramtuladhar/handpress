@@ -6,6 +6,7 @@ import { signSession, readSession, isAdmin, isEditable, isUpload, checkFile, rep
 import { annotate, syncComponents } from './src/annotate.mjs';
 import { agent, isOwner } from './src/agent.js';
 import { agentMayChange } from './src/lib.js';
+import os from 'node:os'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
 
 const cfg = {
   pages: ['index.html', 'about.html'],
@@ -210,4 +211,15 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
   assert.equal((await pub([run(A, 'completed', 'failure', 1)], { commit: A })).state, 'failed');
   assert.equal((await pub(403)).state, 'unknown', 'a token that may not see Actions');
 }
+// the Agent: what "install" writes is one file a browser can load, with the rules in it
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handpress-')), file = path.join(dir, 'editor-agent.js');
+  execFileSync('node', ['scripts/cli.mjs', 'install', dir]);
+  const js = fs.readFileSync(file, 'utf8'); assert.doesNotMatch(js, /^import |node:|process\./m);
+  fs.writeFileSync(path.join(dir, 'x.mjs'), js); const kit = await import(pathToFileURL(path.join(dir, 'x.mjs')));
+  assert.ok(kit.Work && kit.annotate && kit.agentMayChange('public/a.html', 'public') && !kit.agentMayChange('public/editor-agent.js', 'public'));
+  assert.ok(!agentMayChange('public/editor-agent.js', 'public'));
+  fs.rmSync(dir, { recursive: true });
+}
+
 console.log('ok');

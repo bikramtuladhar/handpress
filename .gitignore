@@ -2,6 +2,8 @@ node_modules
 .wrangler
 .dev.vars
 example/site/editor.js
+example/site/editor-agent.js
 example/site/admin.html
 test/fixtures/components/site/editor.js
+test/fixtures/components/site/editor-agent.js
 test/fixtures/components/site/admin.html

@@ -29,7 +29,7 @@ const github = http.createServer((req, res) => req.url === '/sha' ? res.end(at.c
 await new Promise(ok => github.listen(0, '127.0.0.1', ok));
 // a page that stands in for the editor
 const editor = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>x</title><iframe src="http://127.0.0.1:${PORT}/" allow="local-network-access; loopback-network; local-network" style="width:420px;height:760px;border:0"></iframe>
-<script>onmessage=e=>{if(e.data?.type==='ready')e.source.postMessage({handpress:1,type:'hello',page:'index.html',title:'Home',width:900,unsaved:0,view:[],selection:null},'http://127.0.0.1:${PORT}')}</script>`));
+<script>onmessage=e=>{const t={ready:'hello',up:'filled'}[e.data?.type];if(t)e.source.postMessage({handpress:1,type:t},'http://127.0.0.1:${PORT}')}</script>`));
 await new Promise(ok => editor.listen(0, 'localhost', ok));
 const SITE = `http://localhost:${editor.address().port}`;
 
@@ -52,11 +52,8 @@ try {
   process.kill(was, 'SIGKILL'); await until(async () => pid() && pid() !== was && await s.running(), 30000);      // it looks for news every ten minutes, or when it starts
   ctx = await chromium.launchPersistentContext(PROFILE, { channel: 'chrome', viewport: { width: 460, height: 800 } });
   const page = await ctx.newPage(); await page.goto(SITE); const vm = page.frameLocator('iframe');
-  const pick = vm.locator('.list .open', { hasText: 'opencode' }), box = vm.locator('textarea');
-  const mine = vm.getByRole('button', { name: 'This is for my own use' });
-  await pick.or(box).or(mine).first().waitFor({ timeout: 60000 }); if (await pick.isVisible()) await pick.click();
-  await mine.or(box).first().waitFor(); if (await mine.isVisible()) await mine.click();
-  await box.waitFor({ timeout: 120000 }); await vm.getByText('Handpress 1.0.1 is ready.').waitFor(); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/service-update.png' });
+  const box = vm.locator('.list .open', { hasText: 'opencode' }).or(vm.locator('.tool select')).first();
+  await box.waitFor({ timeout: 60000 }); await vm.getByText('Handpress 1.0.1 is ready.').waitFor(); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/service-update.png' });
   await vm.getByRole('button', { name: 'Update' }).click(); await vm.getByText('Updating.').waitFor();
   assert.equal((await until(async () => { const v = await s.running(); return v?.version === '1.0.1' && v; }, 90000)).commit, V[1].commit);
   await box.waitFor({ state: 'detached', timeout: 30000 }).catch(() => {}); await box.waitFor({ timeout: 60000 }); await page.waitForTimeout(500);

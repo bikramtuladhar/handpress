@@ -79,6 +79,7 @@ export function decodeBase64Utf8(b64) {
 
 // SITE_DIR: the repo folder that holds the site (the assets directory, e.g. "public"). Paths the
 // editor sends are relative to the site; GitHub wants them relative to the repo.
+/*paths*/ // editor-agent.js gets this part, too
 export const repoPath = (dir, p) => String(dir || '').replace(/^\.?\/+|\/+$/g, '').replace(/.+/, '$&/') + p;
 
 /** What the coding agent may change: site content only. Never workflows, server code or config, nor the editor and its sign-in page. */
@@ -87,5 +88,6 @@ export function agentMayChange(path, siteDir) {
   if (path.split('/').some(s => s === '..' || s === '.' || s === '' || s === '.git')) return false;
   if (/^i18n\/[\w.-]+\.json$/.test(path)) return true;
   if (dir ? !path.startsWith(dir) : /^(\.|src\/|worker\/|scripts\/|node_modules\/|package|wrangler)/.test(path)) return false;
-  return !['admin.html', 'editor.js', 'editor-hooks.js', '_headers', '_redirects', '_worker.js'].includes(path.slice(dir.length));
+  return !['admin.html', 'editor.js', 'editor-agent.js', 'editor-hooks.js', '_headers', '_redirects', '_worker.js'].includes(path.slice(dir.length));
 }
+/*end*/

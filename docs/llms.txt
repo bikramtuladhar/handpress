@@ -12,7 +12,7 @@ content already in a database or a framework's content collection.
 
 ```
 npm i -D handpress
-npx handpress install ./public                                # editor.js + admin.html
+npx handpress install ./public                                # editor.js, editor-agent.js + admin.html
 npx handpress keys "public/*.html" --global "header, footer"  # adds data-e keys; re-run after hand-editing HTML
 ```
 
@@ -70,11 +70,13 @@ change YouTube embeds (iframe .../embed/ID or [data-yt-id]) and audio (<audio>, 
 edit <select> options; edit page meta; edit the data file as a form; edit any block's
 HTML; ask AI about the selected block in the side panel (style = only its look, replace = everything
 inside, edit = only the words, in = add inside, after = add below).
-AI is the Agent panel, for AGENT_OWNER only and only with the Worker: the owner's own Claude Code, Codex or
-opencode (free models, or the owner's opencode account), run in Linux in the browser through a helper on the owner's computer: `npx handpress agent install <site>` once
-on a Mac (starts at login; also agent status, agent uninstall), or `npx handpress agent <site>` left running. It answers on that computer only. Claude Code signs in on its own screen, in any way it offers; Codex with Continue with ChatGPT (kept by the helper in ~/.handpress/chatgpt.json) or its own sign-in. opencode's terms allow own internal use only, not client sites. No relay in the Worker. The result shows on the canvas, then Save, Edit it first or
-Discard. The panel also has a Chat mode (the tool only reads and answers; "Make this change" acts on it) and a
-model choice, listed by the tool itself. Other editors and the PHP back end have no AI.
+AI is for AGENT_OWNER only and only with the Worker: the owner's own Claude Code, Codex or opencode account, each tool on its
+own screen in a terminal in the Agent panel (Chrome or Edge), run in Linux in the browser through a helper on the owner's computer:
+`npx handpress agent install <site>` once on a Mac (starts at login; also agent status, agent uninstall), or `npx handpress agent
+<site>` left running. It answers on that computer only. The site's text files are in /work there with the unsaved edits, plus
+AGENTS.md, CLAUDE.md, MEDIA.txt and .handpress/looking-at.md (page, selection). What the tool saves shows on the canvas, then
+Save (one commit), Edit it first or Discard. No relay in the Worker, no API key.
+Other editors and the PHP back end have no AI.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
 admin.html; a file sent without a sha must not exist). With the Worker, a new page is a draft in the browser (shown by GET /api/draft) until Save publishes it; PHP commits it at once. "New page" copies the head and global blocks
 around <main data-e-canvas>, an empty canvas filled with the AI, sections or a starter kit (STARTERS in

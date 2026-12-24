@@ -15,7 +15,7 @@ const PORT = 4157, SHOTS = process.env.SHOTS, PROFILE = process.env.PROFILE || p
 const T0 = Date.now(), say = t => console.log(`${((Date.now() - T0) / 1000).toFixed(0)}s ${t}`);
 // a page that stands in for the editor
 const editor = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>x</title><iframe src="http://127.0.0.1:${PORT}/" allow="cross-origin-isolated; clipboard-write; local-network-access; loopback-network; local-network" style="width:390px;height:860px;border:0"></iframe>
-<script>onmessage=e=>{if(e.data?.type==='ready')e.source.postMessage({handpress:1,type:'hello',page:'index.html',title:'Home',width:900,unsaved:0,view:[],selection:null},'http://127.0.0.1:${PORT}')}</script>`));
+<script>onmessage=e=>{const t={ready:'hello',up:'filled'}[e.data?.type];if(t)e.source.postMessage({handpress:1,type:t},'http://127.0.0.1:${PORT}')}</script>`));
 await new Promise(ok => editor.listen(0, 'localhost', ok));
 const SITE = `http://localhost:${editor.address().port}`, refused = [];
 const helper = await relay({ sites: [SITE], port: PORT, allow: ['gateway.example.com'], log: t => refused.push(t) });
@@ -52,25 +52,16 @@ const page = await ctx.newPage(), f = page.frameLocator('iframe'), key = k => pa
 page.on('pageerror', e => { console.log('PAGE ERROR', e.message); process.exitCode = 1; });
 const shot = n => SHOTS && page.screenshot({ path: `${SHOTS}/signin-${n}.png` });
 const screen = async re => { const end = Date.now() + 30000; let t; do { t = await f.locator('.xterm-accessibility-tree').innerText().catch(() => ''); if (re.test(t)) return t; await page.waitForTimeout(300); } while (Date.now() < end); throw new Error(`waited for ${re}, the terminal says: ${t}`); };
+const start = async () => { if (/text style/.test(await screen(/text style|Select login method/))) { await page.waitForTimeout(500); await key('Enter'); } return screen(/Select login method/); };
 try {
-  await page.goto(SITE); const pick = f.locator('.list .open', { hasText: 'Claude Code' }), go = f.getByRole('button', { name: 'Open Claude Code’s sign-in' }), out = f.getByRole('button', { name: 'Sign out of Claude Code' });
-  await pick.or(go).or(out).first().waitFor(); if (await pick.isVisible()) { assert.match(await f.locator('main').innerText(), /independent open-source project/); await pick.click(); }
-  await go.or(out).first().waitFor({ timeout: 200000 }); if (await out.isVisible()) await out.click();      // left by a run that stopped halfway
-  await go.click(); if (/text style/.test(await screen(/text style|Select login method/))) { await page.waitForTimeout(500); await key('Enter'); }
-  const menu = await screen(/Select login method/); for (const way of [/subscription/, /Console account/, /3rd-party platform/]) assert.match(menu, way); await shot('menu'); say('its own menu, with every way');
+  await page.goto(SITE); const pick = f.locator('.list .open', { hasText: 'Claude Code' }), term = f.locator('.xterm');
+  await pick.or(term).first().waitFor(); if (await pick.isVisible()) { assert.match(await f.locator('main').innerText(), /independent open-source project/); await pick.click(); }
+  await term.waitFor({ timeout: 200000 });
+  const menu = await start(); for (const way of [/subscription/, /Console account/, /3rd-party platform/]) assert.match(menu, way); await shot('menu'); say('its own menu, with every way');
   await key('ArrowDown'); await key('ArrowDown'); await key('Enter'); assert.match(await screen(/Using 3rd-party/), /Bedrock[^]*Foundry[^]*Vertex/);
-  await f.getByRole('button', { name: 'I have signed in' }).click(); await f.getByText('not signed in yet').waitFor();
-  await key('Escape'); await f.getByRole('button', { name: 'Cancel' }).click(); await go.click();
-  if (/text style/.test(await screen(/text style|Select login method/))) { await page.waitForTimeout(500); await key('Enter'); await screen(/Select login method/); }
+  await f.getByRole('button', { name: 'Restart' }).click(); await page.waitForTimeout(600); await start(); say('a new start');
   await key('Enter'); await screen(/Paste code here/);
-  assert.match(await f.getByRole('link', { name: 'Open the sign-in page' }).getAttribute('href'), /^https:\/\/claude\.(ai|com)\/.*oauth/); await shot('code'); await f.getByRole('button', { name: 'Cancel' }).click(); say('its sign-in page');
-
-  /* ---------------------------------------------- an API key and Foundry, made up */
-  const other = f.getByRole('button', { name: 'API key and other ways' });
-  await other.click(); await f.getByRole('button', { name: 'Use this key' }).click(); assert.match(await f.locator('.err').innerText(), /Fill in/); await shot('other');
-  await f.getByLabel('Anthropic API key').fill('sk-ant-made-up'); await f.getByRole('button', { name: 'Use this key' }).click(); await out.waitFor(); say('an API key');
-  await page.reload(); await out.waitFor(); say('kept after a reload'); await out.click(); await go.waitFor(); await page.reload(); await go.waitFor(); say('gone after signing out');
-  await other.click(); await f.getByLabel('Foundry resource name').fill('made-up'); await f.getByLabel('Foundry API key').fill('made-up'); await f.getByRole('button', { name: 'Use Microsoft Foundry' }).click(); await out.waitFor(); await out.click(); await go.waitFor(); say('Foundry');
+  assert.match(await f.getByRole('link', { name: 'Open the sign-in page' }).getAttribute('href'), /^https:\/\/claude\.(ai|com)\/.*oauth/); await shot('code'); say('its sign-in page, as a button too');
   console.log('ok');
 } catch (e) { await shot('fail'); console.error(e); process.exitCode = 1; }
 finally { await ctx.close(); helper.close(); editor.close(); }
