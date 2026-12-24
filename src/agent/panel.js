@@ -202,7 +202,7 @@ async function terminal(me) {
   const box = h('div', { className: 'term' });
   askBar = h('div', { className: 'askbar', hidden: true }); lookBar = h('p', { className: 'look' }); linkBar = h('p', { className: 'acts linkbar', hidden: true });
   main.className = 'full';
-  main.replaceChildren(h('div', { className: 'bar' }, [picker(), h('button', { onclick: () => use(me.id), title: 'Close it and start it again. It goes on with your last session.' }, 'Restart'), me.login && h('button', { onclick: () => signIn(me) }, 'Sign in again')]), updates(), askBar, linkBar, lookBar, box);
+  main.replaceChildren(h('div', { className: 'bar' }, [picker(), h('button', { onclick: () => use(me.id), title: 'Close it and start it again. It goes on with your last session.' }, 'Restart'), me.login && h('button', { onclick: () => signIn(me) }, me.open ? `Sign in to ${me.name}` : 'Sign in again')]), updates(), askBar, linkBar, lookBar, box);
   const t = term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, Menlo, monospace', scrollback: 5000, screenReaderMode: true, theme: { background: '#1e1e1e' },
     linkHandler: { activate: (_, u) => { if (web(u)) open(u, '_blank', 'noopener'); } } });
   t.open(box);
@@ -224,8 +224,8 @@ async function terminal(me) {
   } });
   drawAsk(); drawLook(); t.focus();
   const wait = () => { linkBar.hidden = false; linkBar.replaceChildren(h('span', { role: 'status' }, me.slow)); };
-  const screen = async (args, seen) => {
-    const p = proc = await vm.spawn(`${me.bin}/${me.main}`, args, { cwd: '/work', env: { ...me.vars, TERM: 'xterm-256color', COLORTERM: 'truecolor', FORCE_HYPERLINK: '1' }, cols: t.cols, rows: t.rows });
+  const screen = async (args, seen, vars = me.vars) => {
+    const p = proc = await vm.spawn(`${me.bin}/${me.main}`, args, { cwd: '/work', env: { ...vars, TERM: 'xterm-256color', COLORTERM: 'truecolor', FORCE_HYPERLINK: '1' }, cols: t.cols, rows: t.rows });
     if (t !== term) { p.kill('SIGTERM'); return null; }
     const subs = [t.onData(d => p.write(d)), t.onBinary(d => p.write(Uint8Array.from(d, c => c.charCodeAt(0)))), t.onResize(({ cols, rows }) => p.resize(cols, rows))];
     let last = '';
@@ -234,14 +234,15 @@ async function terminal(me) {
     subs.forEach(s => s.dispose());
     return t === term ? end : null;
   };
-  if (me.login && (again === me || !(await me.signedIn()))) {
+  if (me.login && (again === me || !(me.open || await me.signedIn()))) {
     again = null;
     if (t !== term) return;
     t.writeln(`Sign in to ${me.name} with your own account.\r\n`);
     if (me.slow) wait();
-    if (!await screen(me.login, s => { if (me.slow && /\w{3}/.test(s) && !linkBar.querySelector('a')) linkBar.hidden = true; const m = /https:\/\/\S+(?=\s)/.exec(s); if (m) offer(m[0]); })) return;
+    if (!await screen(me.login, s => { if (me.slow && /\w{3}/.test(s) && !linkBar.querySelector('a')) linkBar.hidden = true; const m = /https:\/\/\S+(?=\s)/.exec(s); if (m) offer(m[0]); }, me.loginVars)) return;
     await keep();
-    if (!(await me.signedIn())) return over(me, `${me.name} is not signed in yet.`, 'Sign in');
+    if (!me.open && !(await me.signedIn())) return over(me, `${me.name} is not signed in yet.`, 'Sign in');
+    await me.prepare?.();
     if (t !== term) return;
     linkBar.hidden = true; t.reset();
   }

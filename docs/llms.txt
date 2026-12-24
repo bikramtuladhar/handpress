@@ -75,7 +75,8 @@ own screen in a terminal in the Agent panel (Chrome or Edge), run in Linux in th
 `npx handpress agent install <site>` once on a Mac (starts at login; also agent status, agent uninstall), or `npx handpress agent
 <site>` left running. It answers on that computer only. The site's text files are in /work there with the unsaved edits, plus
 AGENTS.md, CLAUDE.md, MEDIA.txt and .handpress/looking-at.md (page, selection). What the tool saves shows on the canvas, then
-Save (one commit), Edit it first or Discard. No relay in the Worker, no API key.
+Save (one commit), Edit it first or Discard. No relay in the Worker, no API key in the site. opencode also takes the owner's own
+key for another main provider (/connect); its free models are left out.
 Other editors and the PHP back end have no AI.
 New pages: EDITOR.newPages (PHP: new_pages) lets editors create top-level name.html pages (not
 admin.html; a file sent without a sha must not exist). With the Worker, a new page is a draft in the browser (shown by GET /api/draft) until Save publishes it; PHP commits it at once. "New page" copies the head and global blocks

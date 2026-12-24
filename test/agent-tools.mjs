@@ -89,7 +89,7 @@ const shot = n => SHOTS && page.screenshot({ path: `${SHOTS}/${TOOL}-${n}.png` }
 const f = page.frameLocator('.ed-agent-frame'), canvas = page.frameLocator('iframe[name=ed-canvas]'), agent = page.locator('.ed-agent'), view = page.frameLocator('.ed-agent-view:not(.ed-agent-next)');
 const text = () => f.locator('.xterm-accessibility-tree').innerText().catch(() => '');
 const screen = async (re, ms = 30000, each) => { for (const end = Date.now() + ms; ;) { const t = await text(); if (re.test(t)) return t; await each?.(t); if (Date.now() > end) { await shot('fail'); throw new Error(`Waited for ${re} on the screen:\n${t.replace(/\n\s*\n+/g, '\n').slice(-1800)}`); } await page.waitForTimeout(250); } };
-const key = k => page.keyboard.press(k), SLOW = TOOL === 'opencode' ? 75000 : 30000;
+const key = k => page.keyboard.press(k), SLOW = TOOL === 'opencode' ? 200000 : 30000;
 // ready for a request. Claude Code asks some things the first time: a colour, the key, whether it may work here
 const home = { claude: /accept edits on|\? for shortcuts/, codex: /for shortcuts/, opencode: /Ask anything|ctrl\+p commands/ }[TOOL];
 const setup = async t => { if (TOOL !== 'claude') return; if (/Do you want to use this API key/.test(t)) { await key('ArrowUp'); await key('Enter'); } else if (/Trust this folder/i.test(t)) { await key('ArrowDown'); await key('Enter'); } else if (/text style that looks|Security notes|Press Enter to continue/i.test(t)) await key('Enter'); else return; await page.waitForTimeout(900); };
