@@ -95,7 +95,7 @@ two Agent clips the answers are scripted. Jump to: [Edit](#edit-the-page) · [St
 |---|---|
 | **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser, on your own account. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel, or choose **Chat** there to talk it through first. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
 | **Chat** | Talk about the site first: the tool reads it and answers, and cannot change anything. **Make this change** then does what you agreed. |
-| **Your choice of tool and model** | Claude Code on your Claude plan, Codex on your ChatGPT plan, or opencode’s free models. Pick the model from the list each tool offers. |
+| **Your choice of tool and model** | Claude Code on your Claude plan, Codex on your ChatGPT plan, or opencode with its free models or your opencode account. Pick the model from the list each tool offers. |
 | **It knows where you look** | Each request says which page and sections are on screen and which element is selected, so “make this shorter” is enough. |
 | **Live preview** | Edits show on the page while the tool works, marked **Not saved yet**. Then **Save**, **Edit it first** or **Discard**. |
 | **Helper that looks after itself** | On a Mac, install it once: it starts at login, and the panel offers **Update** when there is a new version. |
@@ -246,28 +246,37 @@ editors, and sites on the PHP back end, have the editor without AI.
 |---|---|---|---|
 | [Claude Code](https://code.claude.com) | Your own Claude account, in any way Claude Code can sign in | 165 MB | Starts in seconds |
 | [Codex](https://openai.com/codex) | Your ChatGPT plan | 166 MB | Starts in seconds |
-| [opencode](https://opencode.ai) | Its free models, no account | 78 MB | Up to a minute to start after each page load, then slower than the others |
+| [opencode](https://opencode.ai) | Its free models, no account needed; more with your opencode account | 78 MB | Up to a minute to start after each page load, then slower than the others |
 
 1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
 2. On the owner's Mac, run `npx handpress agent install https://your-site` once. A web page cannot open plain
    network connections, so this small helper carries the tool's, to its maker only. It starts by itself at login.
    On other computers, run `npx handpress agent https://your-site` and leave it running.
 3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, choose a
-   tool, and sign in once (Claude Code and Codex). The browser keeps the tool and the sign-in. Change the
+   tool, and sign in once (opencode's free models need no sign-in). The browser keeps the tool. Change the
    tool at any time under **Works with**; a chat goes on where it was.
 
 The helper answers only on that computer (`127.0.0.1:4117`), and only the sites it was installed for may show it.
 It works on that same computer only. No other device, on your network or outside it, can reach it, and there is no
 option to open it up; Claude Code's own Remote Control is switched off in it, too.
 When there is a newer version, the panel offers **Update**: it is downloaded from this repository, tried, and only
-then used. `agent status` says whether it runs, `agent uninstall` removes it. All of it is in
-`~/.handpress/agent` and one file in `~/Library/LaunchAgents`.
+then used. `agent status` says whether it runs, `agent uninstall` removes it, and signs out of ChatGPT. All of it is in
+`~/.handpress` and one file in `~/Library/LaunchAgents`.
 
 You sign in to Claude Code on **its own sign-in screen**, which the panel shows in a small terminal: a Claude
 subscription, an Anthropic Console account, Amazon Bedrock or Google Cloud. **API key and other ways** has an
 Anthropic API key, Microsoft Foundry, and a place for Google Cloud's key file. There is no `aws`, `gcloud` or `az` program
 in there, so cloud providers need a key, not a login through those. If your company has its own gateway for Claude
-Code, name it when you start or install the helper: `--allow=gateway.example.com`. Codex signs in with your ChatGPT plan.
+Code, name it when you start or install the helper: `--allow=gateway.example.com`.
+
+Codex has a **Continue with ChatGPT** button, OpenAI's [sign-in for apps](https://developers.openai.com/siwc). You allow
+Handpress to use your ChatGPT plan on OpenAI's own page, and the panel says when the plan is used, with a link to
+**Manage usage**. The helper keeps this sign-in in one file on your computer that only your user account can read,
+`~/.handpress/chatgpt.json`. Only the browser you signed in with can use it, and the commands Codex runs cannot see it.
+**Codex's own sign-in** is there as well.
+
+opencode works without an account. **Continue with opencode** signs in to your opencode account, for the models paid from
+your balance or Go plan; they are marked in the list, and a free one stays the default.
 
 **Before you use it:** each tool belongs to its maker and is used under its maker's terms, on your own account. See the
 [Disclaimer](#disclaimer).
@@ -277,7 +286,7 @@ conversation: the tool reads the site and answers, cannot write anything, and yo
 **Make this change** then does what you talked about. Both are the same chat, so you can switch at any time.
 
 Under **Model** you choose from what the tool itself offers: Claude Code lists the models of your account, Codex its
-own catalogue, opencode its free ones. **Default** leaves the choice to the tool.
+own catalogue or those of your plan, opencode its free ones and, with an account, the paid ones. **Default** leaves the choice to the tool.
 
 opencode's free models come from several companies. By default it uses one that, by
 [opencode's terms](https://opencode.ai/docs/zen/#privacy), does not keep or train on what it is sent. Those
@@ -368,7 +377,7 @@ npm run example     # the sample bakery site on wrangler dev
 npm run demo:build  # regenerate demo/ from the example
 ```
 
-`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API; `test/signin.mjs` opens Claude Code's own sign-in screen, signs nobody in, and checks that no other device can reach the helper; `test/service.mjs` installs, updates and removes the helper on a Mac under a test name. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
+`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API; `test/signin.mjs` opens Claude Code's own sign-in screen, signs nobody in, and checks that no other device can reach the helper; `test/accounts.mjs` tests Continue with ChatGPT and opencode's account against pretend makers; `test/service.mjs` installs, updates and removes the helper on a Mac under a test name. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
 `npm run test:browser` drives the example in a real browser, in the layout for sites that forbid frames — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks
@@ -400,7 +409,8 @@ notion of content types. If you need those, use a CMS.
 
 **Independent.** Handpress is a free, open-source project. It is not made, endorsed, sponsored or supported by, or
 affiliated with, Anthropic, OpenAI, opencode or any other company named here. Claude, Claude Code, ChatGPT, Codex,
-opencode and other names belong to their owners, and are used only to say what Handpress works with.
+opencode and other names belong to their owners, and are used only to say what Handpress works with. The logo on the
+**Continue with ChatGPT** button (`src/agent/chatgpt.svg`) is OpenAI's and is not covered by Handpress's MIT license.
 
 **Their programs, their terms.** Handpress contains none of these AI tools. Your browser downloads the one you choose
 from npm, as its maker published it, checks it and runs it unmodified. You need your own right to use it, and you use it
@@ -417,7 +427,11 @@ under its maker's terms: [Claude Code](https://code.claude.com/docs/en/legal-and
   Handpress has no say in that, and cannot promise that a use is allowed. If you are unsure, ask the maker.
 
 **Your sign-in and your content.** You sign in to the tool itself, which keeps the sign-in in your browser. Handpress
-does not read it or send it anywhere. An API key typed under **API key and other ways** goes only into Claude Code's own
+does not read it or send it anywhere. **Continue with ChatGPT** is different: there you allow Handpress itself to use your
+plan. OpenAI gives it your account number, name, e-mail address and an access token. The helper on your computer keeps
+them, without the name, in `~/.handpress/chatgpt.json`, sends them to nobody but OpenAI, and deletes the tokens when you
+sign out. Your e-mail address stays there, to suggest the account next time, until you uninstall the helper. OpenAI's
+[terms for this sign-in](https://openai.com/policies/sign-in-with-chatgpt-terms/) apply. An API key typed under **API key and other ways** goes only into Claude Code's own
 settings, in that browser. What you ask, and the site's text files the tool reads, go to the AI provider you chose, and
 its privacy terms apply. Some free opencode models may keep what they are sent and learn from it; they are marked in the list.
 

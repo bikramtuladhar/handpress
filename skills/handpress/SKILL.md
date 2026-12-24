@@ -129,7 +129,7 @@ Pages generated from others (translations) go in `textPages` as well as `pages`:
 site's build must read edited words back before regenerating.
 
 AI is for the site's owner, on the Worker only: Claude Code, Codex or opencode, on the owner's own plan
-(opencode: free models), running in the owner's browser. Set `AGENT_OWNER` to their email, and have them run
+(opencode: free models, or their opencode account), running in the owner's browser. Set `AGENT_OWNER` to their email, and have them run
 `npx handpress agent install https://their-site` once on their Mac (elsewhere, `npx handpress agent https://their-site`, left running): see “The agent” in the README. The panel
 can change the site or only chat about it, and lists the models each tool offers. Other editors, and
 sites on the PHP back end, have the editor without AI.
