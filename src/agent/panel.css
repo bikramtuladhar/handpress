@@ -27,3 +27,4 @@ main.full{display:flex;flex-direction:column;height:100vh;gap:8px;padding:8px}
 .linkbar{align-items:center}.linkbar span{flex:1}
 .term{flex:1;min-height:0;min-width:0;background:#1e1e1e;border-radius:8px;padding:8px;overflow:hidden}.term:focus-within{outline:2px solid var(--blue);outline-offset:1px}
 .look{display:flex;gap:8px;align-items:center;min-height:32px;margin:0;font-size:13px}.look span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.term{position:relative}.opening{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center;color:#fff;pointer-events:none;z-index:5}.opening p{margin:0;max-width:34ch}.opening .note{color:#bbb}

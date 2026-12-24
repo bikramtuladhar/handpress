@@ -84,7 +84,7 @@ daemon_updates = false
   // anyone), and with one they are left out. FREE is what "opencode models" lists without an account, for this version.
   const FREE = ['beam-free', 'big-pickle', 'deepseek-v4.1-flash-free', 'flint-40b-free', 'glm-5.3-flash-free', 'hy4-flash-free', 'iceman-free', 'inkling-2-small-free', 'longcat-2.5-free', 'mimo-v2.6-flash-free', 'nemotron-3.5-lightning-free', 'nemotron-3.5-super-vl-free'];
   const opencode = {
-    id: 'opencode', name: 'opencode', plan: 'Your own opencode account, or your key for another provider', size: 78, slow: 'opencode takes a minute or two to open here. The screen stays empty until then.',
+    id: 'opencode', name: 'opencode', plan: 'Your own opencode account, or your key for another provider', size: 78, slow: 'It usually takes about a minute here.',
     version: '1.19.6', bytes: 77882144, url: v => `${NPM}opencode-linux-arm64-musl/-/opencode-linux-arm64-musl-${v}.tgz`,
     strip: 2, main: 'opencode', take: { 'package/bin/opencode': 'd906a85a0c0a9a99b4f9c486b32f23137d2e2472bb02530b8560d00b2c873fe9' }, libs: ['/libgcc.apk', '/libstdc++.apk'],
     legal: 'https://opencode.ai/legal/terms-of-service',

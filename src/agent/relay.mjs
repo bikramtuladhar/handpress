@@ -78,6 +78,7 @@ export async function relay({ sites, port = PORT, test = null, update = null, al
     const p = new URL(req.url, 'http://x').pathname;
     const head = {
       'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      'document-isolation-policy': 'isolate-and-require-corp',          // lets this frame use several processors, in Chrome and Edge
       'cross-origin-resource-policy': 'same-origin', 'content-security-policy': `frame-ancestors ${origins.join(' ')}`
     };
     if (p === '/config.json') return res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({ origins, version, test: test && { api: test.api } }));
