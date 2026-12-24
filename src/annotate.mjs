@@ -104,6 +104,8 @@ export function annotate(html, { globals = [] } = {}) {
       ch.every(k => k.tagName === ch[0].tagName && !SKIP.has(k.tagName) &&
         (!WRAPPER.has(k.tagName) || firstClass(k) === firstClass(ch[0]))); // layout wrappers must also share a class
     ch.forEach(k => walk(k, g));
+    // A link with no words of its own (an icon) still needs a key: its address is content.
+    if (el.tagName === 'a' && attr(el, 'href') !== undefined && !ch.length) return key(el, 'i', g);
     if (list) {
       setAttr(el, 'data-e-list', '');
       ch.forEach(k => key(k, 'i', g)); // no-op for children already keyed as text or image

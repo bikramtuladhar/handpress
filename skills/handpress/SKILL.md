@@ -117,15 +117,20 @@ window.EDITOR_HOOKS = {
 `guide` gives each page tips with a “Show me” button; write one or two per page for whatever the
 owner is likely to change.
 
-`ai` feeds the built-in AI assistant (free models through OpenRouter; the owner
-pastes their own key under AI → Settings and it stays in the browser): `context` is brand-voice
-guidance, `provider` picks the default provider, `model` that provider's default model id, and
-`actions` extra quick actions in the AI panel's rewrite mode. The panel is movable; the editor
-picks any block on the page and rewrites its words in place (structure and `data-e` keys are
-preserved), redesigns it, builds inside it, or adds after it, with the HTML editable by hand before
-Apply. The AI is given the page's CSS rules and HTML outline, so it writes with the site's own
-design. Output is sanitized and applied as an ordinary edit. Keys are stored encrypted in the
-browser (non-extractable WebCrypto key) and go only to the chosen provider.
+`library` replaces the blocks offered by **+ Add**, so what the owner adds matches the site: a list of
+`[group, name, html]`, with `data-e="t0"` (text), `"i0"` (block) and `"m0"` (image) as placeholders
+that become real keys. `fonts` (`[name, css]`) and `attributes` (`[attribute, label]`, extra fields in
+the Design panel) are optional.
+
+`ai` feeds the AI panel: `context` is brand-voice guidance, `provider` the default provider, `model`
+that provider's default model id, and `actions` extra quick actions for rewriting. On the Worker,
+the panel offers opencode, OpenRouter, Claude, Gemini, OpenAI and Groq, plus Cloudflare's own models
+with `"ai": { "binding": "AI" }`. Set a provider's key as a secret (`npx wrangler secret put
+OPENCODE_API_KEY`) to share it with every editor, or let each owner paste their own, which stays
+encrypted in their browser. The PHP half has no relay, so there only OpenRouter works.
+
+Pages generated from others (translations) go in `textPages` as well as `pages`: words only, and the
+site's build must read edited words back before regenerating.
 
 To let the owner add pages, set `"newPages": true` in `EDITOR` (PHP: `'new_pages' => true`): the
 bar gets **New page**, which makes an empty page around a `<main data-e-canvas>` canvas to build

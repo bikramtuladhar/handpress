@@ -7,11 +7,13 @@
  *   POST /api/logout
  *   GET  /api/me
  *   GET  /api/file?path=    a file as GitHub currently has it, with its blob sha
+ *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
  */
 import { signSession, readSession, isAdmin, site, isEditable, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
+import { aiInfo, aiModels, aiAsk } from './ai.js';
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -45,7 +47,7 @@ async function api(req, env, url) {
   // CSRF: the cookie is SameSite=Strict, and writes must be JSON, which a cross-site form cannot send.
   if (req.method === 'POST' && !String(req.headers.get('content-type')).startsWith('application/json')) throw fail(415, 'JSON only');
 
-  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '' });
+  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', ai: aiInfo(env) });
 
   if (route === 'POST /api/login') {
     const { credential } = await req.json();
@@ -75,6 +77,10 @@ async function api(req, env, url) {
     });
     return json({ path, sha: f.sha, content: decodeBase64Utf8(f.content) });
   }
+
+  const aiKey = req.headers.get('x-ai-key') || '';
+  if (route === 'GET /api/ai') return json({ models: await aiModels(env, url.searchParams.get('provider'), aiKey) });
+  if (route === 'POST /api/ai') return json({ text: await aiAsk(env, await req.json(), aiKey) });
 
   if (route === 'POST /api/save') {
     const { files, message } = await req.json();

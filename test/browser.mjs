@@ -1,7 +1,7 @@
 /**
  * Drives the example site in a real browser: edit text, edit a shared block, duplicate a
  * list item, undo / redo, reload (the draft survives), edit the data file, save, and check
- * what was committed. Then the AI panel with OpenRouter mocked (opencode Zen hidden): settings and the
+ * what was committed. Then the AI panel with OpenRouter and the relay mocked: settings and the
  * encrypted key, generate, hand-edited HTML, sanitize, undo, dragging the panel, picking a block on
  * the page, in-place rewrite (and its structure guard), redesign, build inside, switching
  * providers, and a new page built from a blank canvas.
@@ -59,13 +59,15 @@ assert.equal(await sections(), n0 + 1, 'section copied');
 await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await sections(), n0, 'and undone');
 
+// A click selects the picture in the card; Esc selects the card around it.
+const pickCard = async () => { await page.locator('[data-e="i12"] img').click(); await page.keyboard.press('Escape'); };
 await page.locator('[data-e="t2"]').click();           // the h1
 await page.keyboard.press('Meta+a'); await page.keyboard.type('Bread, very slowly');
 await page.locator('[data-e="gt6"]').click();          // footer, shared across pages
 await page.keyboard.press('End'); await page.keyboard.type(' · est. 2011');
-await page.locator('[data-e="i12"]').hover();          // duplicate a product card
+await pickCard();                                       // duplicate a product card
 await page.locator('.ed-item button[title="Duplicate this"]').click();
-await page.locator('[data-e="i12"]').hover();          // remove the original card, then Undo, then Redo
+await pickCard();                                       // remove the original card, then Undo, then Redo
 await page.locator('.ed-item button[title^="Remove"]').click();
 await page.getByRole('button', { name: 'Undo' }).click(); await page.waitForLoadState('load'); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 1, 'undo brought the card back');
@@ -225,13 +227,29 @@ for (let i = 0; i < 4; i++) { await page.getByRole('button', { name: 'Undo' }).c
 assert.equal(await page.locator('[data-e="i12"]').count(), 1, 'undo brought the original card back');
 console.log('ai pick + in-place rewrite + structure guard + redesign + build inside ok');
 
-// opencode Zen is hidden while it sends no CORS headers: not offered, and a saved choice falls back.
-await page.evaluate(() => { const s = JSON.parse(localStorage['ed-ai']); s.provider = 'opencode'; localStorage['ed-ai'] = JSON.stringify(s); });
+// opencode refuses calls from a web page, so the Worker relays it (src/ai.js); the browser's key goes along as a header.
+let relayed;
+await page.route('**/api/ai*', route => {
+  if (route.request().method() === 'GET') return route.fulfill({ json: { models: [{ id: 'big-pickle', name: 'Big Pickle', free: true }] } });
+  relayed = { key: route.request().headers()['x-ai-key'], body: route.request().postDataJSON() };
+  return route.fulfill({ json: { text: JSON.stringify({ html: '<p>From opencode.</p>' }) } });
+});
 await openAiBar();
-assert.equal(await page.locator(P + ' select[data-ai=provider] option[value=opencode]').count(), 0, 'Zen not offered');
-assert.equal(await page.locator(P + ' select[data-ai=provider]').inputValue(), 'openrouter', 'saved Zen choice falls back to OpenRouter');
+await page.locator(P + ' details summary').first().click();
+await page.locator(P + ' select[data-ai=provider]').selectOption('opencode');
+await page.waitForFunction(() => /opencode/.test(document.querySelector('.ed-ai').textContent.slice(0, 40)));
+await page.locator(P + ' input[type=password]').fill('oc-test');
+await page.locator(P + ' select[data-ai=mode]').selectOption('after');
+await page.locator(P + ' textarea[data-ai=prompt]').fill('a line');
+await generate();
+assert.equal(relayed.key, 'oc-test');
+assert.equal(relayed.body.provider, 'opencode');
+assert.equal(relayed.body.model, 'big-pickle');
+assert.match(await page.locator(P + ' .ed-ai-render').textContent(), /From opencode/);
+await page.locator(P + ' details summary').first().click().catch(() => {});
+await page.evaluate(() => { const s = JSON.parse(localStorage['ed-ai']); s.provider = 'openrouter'; localStorage['ed-ai'] = JSON.stringify(s); });
 await page.locator(P + ' button', { hasText: 'Close' }).click();
-console.log('opencode Zen hidden ok');
+console.log('opencode through the relay ok');
 
 // A new page from a blank canvas (EDITOR.newPages): created, opened, built with AI, saved.
 fs.rmSync(SITE + 'canvas-test.html', { force: true });

@@ -45,7 +45,7 @@ try {
 
   // Duplicate a list item inside the first copy: both copies get it.
   const li = page.locator('aside[data-component="cta"] li', { hasText: 'Concerts' }).first();
-  await li.hover();
+  await li.click();                                     // the clicked block is the one the menu acts on
   await page.locator('.ed-item button[title="Duplicate this"]').click();
   assert.deepEqual((await Promise.all([0, 1].map(i => page.locator('aside[data-component="cta"]').nth(i).locator('li').count()))), [3, 3], 'duplicate reaches every copy');
 

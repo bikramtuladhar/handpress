@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { signSession, readSession, isAdmin, isEditable, isUpload, checkFile, repoPath } from './src/lib.js';
 import { annotate, syncComponents } from './src/annotate.mjs';
+import { aiAsk, aiModels, aiInfo } from './src/ai.js';
 
 const cfg = {
   pages: ['index.html', 'about.html'],
@@ -121,6 +122,40 @@ for (const kit of ['landing', 'studio', 'bakery']) {
   assert.match(html, /\(\?:\^\|;\\s\*\)ed=1/, `${kit}: the editor loader regex kept its \\s`);
 }
 fs.rmSync(tmp, { recursive: true });
+
+// an icon link has no words, but its address is content
+assert.match(annotate('<main><p>Hi</p><a class="ig" href="https://example.com"><svg></svg></a></main>'), /<a class="ig" href="https:\/\/example.com" data-e="i\d+">/);
+
+// AI relay, with the providers stubbed
+{
+  const real = globalThis.fetch;
+  let last;
+  const answer = (status, d) => { globalThis.fetch = async (url, init) => { last = { url, init }; return new Response(JSON.stringify(d), { status }); }; };
+  const ask = (env, provider, key, extra) => aiAsk(env, { provider, model: 'm', user: 'hi', ...extra }, key);
+  answer(200, { choices: [{ message: { content: 'hello' } }] });
+  for (const p of ['opencode', 'openrouter', 'openai', 'gemini', 'groq']) {
+    assert.equal(await ask({}, p, 'k'), 'hello', p);
+    assert.equal(last.init.headers.authorization, 'Bearer k', p);
+  }
+  answer(200, { content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'yo' }] });
+  assert.equal(await ask({ ANTHROPIC_API_KEY: 'secret' }, 'anthropic', 'browser'), 'yo');
+  assert.equal(last.init.headers['x-api-key'], 'secret', 'the server key wins');
+  for (const [got, want] of [[401, 424], [402, 402], [429, 429], [500, 502]]) {   // never 401: the editor reads that as signed out
+    answer(got, { error: { message: 'no' } });
+    await assert.rejects(ask({}, 'opencode', 'k'), e => e.status === want, String(got));
+  }
+  await assert.rejects(ask({}, 'opencode', ''), e => e.status === 424, 'no key');
+  await assert.rejects(ask({}, '__proto__', 'k'), e => e.status === 400, 'unknown provider');
+  await assert.rejects(ask({}, 'opencode', 'k', { model: '../x y' }), e => e.status === 400, 'bad model id');
+  answer(200, { opencode: { models: {
+    a: { id: 'paid', name: 'Paid', cost: { input: 1, output: 1 } }, b: { id: 'gone', name: 'Gone', status: 'deprecated', cost: { input: 0, output: 0 } },
+    c: { id: 'free', name: 'Free', cost: { input: 0, output: 0 } } } } });
+  assert.deepEqual((await aiModels({}, 'opencode')).map(m => [m.id, m.free]), [['free', true], ['paid', false]]);
+  globalThis.fetch = real;
+  const env = { AI: { run: async () => ({ response: 'cf' }) } };
+  assert.equal(await ask(env, 'cloudflare'), 'cf');
+  assert.deepEqual(aiInfo(env).keys, ['cloudflare']);
+}
 
 // the example site ships keyed
 for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admin.html'))) {

@@ -41,7 +41,9 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | | |
 |---|---|
 | **Text** | Click and type. Bold, italic, links (address, text, new tab). Colour, size and font for selected words or a whole block. Pasted text arrives plain. |
-| **Blocks** | Hover any repeating thing — cards, list items, whole sections, buttons — to duplicate, move, delete, style, edit or follow its link. **+** adds after it: a new paragraph, heading or button, or anything copied or removed, from any page. |
+| **Blocks** | Click anything to select it. A small toolbar duplicates, moves, deletes, copies, links or styles it; Esc selects the block around it. Drag it to a new place, or drag its handles to resize it. **+ Add** puts in ready-made text, media, cards and whole sections, or anything copied from any page. |
+| **Design** | A side panel for the selected block: text, size, space, colours (your own CSS variables first), corners, shadow, layout and background image. In the **Phone** and **Tablet** views you edit the page at that width, and a style can apply to phones only. |
+| **Layers** | The page as a list of sections and blocks, to find and select what is hard to click, or to open pop-ups and hidden parts for editing. |
 | **Drafts** | Unsaved edits are kept in the browser through Preview, page changes and reloads, with a counter. Undo / Redo. One Save commits every edited page. |
 | **Drop-downs** | Click a `<select>` to edit its options (label and value). |
 | **Images** | Click to replace (resized in the browser first) and edit the alt text. |
@@ -51,7 +53,7 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Page settings** | Title, meta description, and the text shown when the page is shared. |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Tips for each page, with a *Show me* button; opens by itself the first time a page is edited. |
-| **AI assistant** | One panel you can drag anywhere. Pick any block on the page (a heading, a card, a whole section, the empty canvas) and tell it what to do: **rewrite** the words in place (layout and keys kept), **redesign** it (layout may change), **build** new content inside it, or **add** a block after it. Every result shows as a preview *and* as HTML you can edit by hand before Apply, and **Edit HTML** opens any block's own HTML. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Free models through [OpenRouter](https://openrouter.ai), with the model picked in the panel (opencode Zen is built in but hidden until it accepts calls from web pages). Your own key, stored encrypted in the browser and sent only to the provider you chose. AI edits undo, draft and Save like any typed change. |
+| **AI assistant** | One panel you can drag anywhere. Pick any block on the page (a heading, a card, a whole section, the empty canvas) and tell it what to do: **rewrite** the words in place (layout and keys kept), **redesign** it (layout may change), **build** new content inside it, or **add** a block after it. Every result shows as a preview *and* as HTML you can edit by hand before Apply, and **Edit HTML** opens any block's own HTML. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Choose [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. AI edits undo, draft and Save like any typed change. |
 | **New pages** | With `newPages` on, **New page** makes an empty page (your head, header and footer around a blank canvas): click the canvas and build it section by section with AI, or start from a **starter kit** (landing page, studio / portfolio, the bakery example) as is or adapted by the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
 ![Duplicating and reordering list items](docs/images/lists.png)
@@ -135,6 +137,12 @@ Copies changed by hand drift. `npx handpress components "public/*.html"` lists e
 and its copies and exits 1 when they differ (a CI check); `--sync --from public/index.html` makes
 every copy like the one in that page.
 
+## Generated pages
+
+Pages a script builds from others (translations) go in `textPages` as well as `pages`. Their words
+can be edited, while layout, blocks and design are hidden, because the next build would overwrite
+them. Your build must read the edited words back before it regenerates the page.
+
 Names are lowercase letters, digits and dashes. `globalBlocks` still works: it is the same idea
 for a header and footer found by selector, one per page.
 
@@ -144,6 +152,7 @@ for a header and footer found by selector, one per page.
 |---|---|
 | `src/annotate.mjs` | Run over your pages once. Adds `data-e` keys so the editor can match an element in the live page with the same element in the file. |
 | `src/editor.js` | The browser half. Fetches the page's **source**, keeps it as a second DOM, and applies each edit to both. |
+| `src/ai.js` | Passes AI requests on to a provider, for signed-in editors only. Part of the Worker. |
 | `src/worker.js` | The server half. Google sign-in, a strict allowlist, one commit per save. |
 
 The two-DOM trick is the heart of it. A live page has been rearranged by your own JavaScript:
@@ -175,17 +184,20 @@ Everything else is closed by default:
   execution in the uploads directory (see `docs/other-hosts.md`), and test it.
 - With `newPages`, editors may also create top-level `name.html` pages (never `admin.html`). A
   new file cannot overwrite an existing one: a file sent without a hash is refused if it exists.
-- AI keys never reach your server. They are kept in the browser, encrypted with AES-GCM under a
-  key the browser generates and stores as non-extractable (IndexedDB), so a copy of the
-  browser's storage (a synced profile, a backup, an extension reading localStorage) yields only
-  ciphertext, useless on any other machine. Requests go straight from the browser to the chosen
-  provider. Script running on the page itself could still use the key; that is the same trust
-  boundary as above, so keep the admin list short.
+- An AI key is either a Worker secret or the editor's own. A secret (`OPENCODE_API_KEY`,
+  `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`) never
+  reaches a browser, but every signed-in editor can spend on it, so set a limit with the provider.
+- An editor's own key is kept in the browser, encrypted with AES-GCM under a key the browser
+  generates and stores as non-extractable (IndexedDB), so a copy of the browser's storage yields
+  only ciphertext. OpenRouter is called straight from the browser. The other providers refuse
+  calls from web pages, so the key goes with each request through your Worker, which passes it on and does not
+  store or log it. Script running on the page itself could still use the key; that is the same
+  trust boundary as above, so keep the admin list short.
 - The only outside hosts are `accounts.google.com` (the sign-in button),
   `oauth2.googleapis.com` (checking the sign-in token) and, for the Worker, `api.github.com`
-  (reading files and committing saves; `GITHUB_API` overrides it). The AI assistant, when an
-  editor uses it, calls `openrouter.ai` from the editor's browser only. The PHP half writes to disk
-  and never calls GitHub. There is no telemetry.
+  (reading files and committing saves; `GITHUB_API` overrides it). When an editor uses the AI, the
+  chosen provider gets the request, and `models.dev` is read for opencode's model list. The PHP half writes to disk
+  and never calls GitHub; it has no AI relay, so only OpenRouter works there. There is no telemetry.
 
 ## Working on Handpress
 

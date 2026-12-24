@@ -36,7 +36,8 @@ export const site = (cfg = {}) => ({
   uploadDir: (cfg.uploadDir || 'uploads').replace(/^\/|\/$/g, ''),
   globalBlocks: cfg.globalBlocks || [],
   forceVisible: cfg.forceVisible || '',
-  newPages: !!cfg.newPages
+  newPages: !!cfg.newPages,
+  textPages: cfg.textPages || []                       // generated pages (translations): words only
 });
 
 // newPages: true lets editors create top-level pages (name.html) from the editor's "New page".

@@ -21,6 +21,7 @@
 (function () {
   'use strict';
 
+  var TEXT_ONLY = false;   // this page is generated (a translation): words can change, structure cannot
   var PAGES = [];          // from /api/config (plus pages made here, with newPages on)
   var CFG_PAGES = [], NEW_PAGES = false;
   var DATA_FILES = {};     // from /api/config: { 'path/to/data.js': 'label shown in the panel' }
@@ -45,8 +46,8 @@
   var GUIDE = HOOKS.guide || {};
   var PAGE = pageFile(location.pathname);
   var DRAFT_KEY = 'ed-draft', CLIP_KEY = 'ed-clip', AI_KEY = 'ed-ai', PAGES_KEY = 'ed-pages';
-  // The AI assistant (OpenRouter or opencode Zen, browser-direct). Per-site extras in
-  // window.EDITOR_HOOKS.ai: { context: brand-voice notes, provider: 'openrouter'|'opencode',
+  // The AI assistant (through the back end, or OpenRouter straight from the browser). Per-site extras in
+  // window.EDITOR_HOOKS.ai: { context: brand-voice notes, provider: 'openrouter'|'opencode'|…,
   // model: that provider's default model id, actions: [[label, instruction], …] }.
   var AI_HOOKS = HOOKS.ai || {};
 
@@ -62,7 +63,8 @@
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
 
   function pageFile(path) {
-    var p = decodeURIComponent(path.split('/').pop() || 'index.html');
+    var p = decodeURIComponent(path).replace(/^\/+/, '');   // the whole path: /ne/about is ne/about.html, not about.html
+    if (!p || /\/$/.test(p)) p += 'index.html';
     return /\.html$/.test(p) ? p : p + '.html';
   }
   function h(tag, attrs, kids) {
@@ -72,7 +74,7 @@
       else if (k in el && k !== 'list') el[k] = attrs[k];
       else el.setAttribute(k, attrs[k]);
     });
-    (kids || []).forEach(function (c) { if (c != null) el.append(c); });
+    (kids || []).forEach(function (c) { if (c || c === '') el.append(c); });
     return el;
   }
   function keyOf(el) { return el.getAttribute('data-e'); }
@@ -108,11 +110,12 @@
     return d;
   }
   // The site uses clean URLs (/about), Apache maps them to the files (about.html).
-  function servedUrl(path) { return '/' + (path === 'index.html' ? '' : path.replace(/\.html$/, '')); }
-  function pageOfHref(href) {
-    var p = String(href || '').split(/[?#]/)[0].replace(/^\//, '').replace(/\.html$/, '');
-    return p === '' ? 'index.html' : p + '.html';
+  function servedUrl(path) { return '/' + path.replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, ''); }
+  function pageOfHref(href, page) {
+    try { var u = new URL(href, location.origin + '/' + (page || PAGE)); return u.origin === location.origin ? pageFile(u.pathname) : ''; } catch (e) { return ''; }
   }
+  // A build may re-stamp asset links (app.js?v=…) after a save: that is still the same page.
+  function sameFile(a, b) { var n = function (s) { return s.replace(/\?v=\w+(?=")/g, '').trim(); }; return n(a) === n(b); }
   function fetchServed(path) {
     return fetch(servedUrl(path) + (path.indexOf('?') < 0 ? '?' : '&') + 'v=' + Date.now(), { cache: 'no-store' })
       .then(function (r) { return r.text(); });
@@ -147,6 +150,7 @@
   }
   function upload(path) { return ups[path]; }
   function liveUrl(v) { var u = v && upload(v); return u ? 'data:' + u.type + ';base64,' + u.b64 : v; }
+  function liveCss(v) { return String(v).replace(/url\((["']?)\/?([^)"']+)\1\)/g, function (all, q, p) { return upload(p) ? 'url("' + liveUrl(p) + '")' : all; }); }
   function fixUploads() {                             // pages drawn from data point at not-yet-uploaded files
     $$('img[src^="' + UPLOAD_DIR + '/"], a[href^="' + UPLOAD_DIR + '/"], audio[src^="' + UPLOAD_DIR + '/"], source[src^="' + UPLOAD_DIR + '/"]').forEach(function (n) {
       var a = n.tagName === 'A' ? 'href' : 'src', v = n.getAttribute(a);
@@ -184,8 +188,13 @@
   function record(op) {
     var list = listFor(op);
     op.seq = ++draft.seq;
+    op.at = Date.now();
     if (list === draft.comps) op.page = PAGE;           // the page whose copy is the reference at Save
     var i = op.id ? list.findIndex(function (o) { return o.id === op.id; }) : -1;
+    if (op.burst) {                                    // dragging a slider is one step; the next change is its own
+      var prev = list[list.length - 1];
+      i = prev && prev.id === op.id && op.at - prev.at < 1200 ? list.length - 1 : -1;
+    }
     if (i >= 0) list.splice(i, 1);                     // text edits: only the latest version of a block is kept
     list.push(op);
     draft.redo = [];
@@ -214,7 +223,7 @@
       case 'attr':
         [s, l].forEach(function (n, live) {
           if (n) Object.keys(op.a).forEach(function (a) {
-            if (op.a[a] == null) n.removeAttribute(a); else n.setAttribute(a, live && a === 'src' ? liveUrl(op.a[a]) : op.a[a]);
+            if (op.a[a] == null) n.removeAttribute(a); else n.setAttribute(a, !live ? op.a[a] : a === 'src' ? liveUrl(op.a[a]) : a === 'style' ? liveCss(op.a[a]) : op.a[a]);
           });
         });
         break;
@@ -246,7 +255,7 @@
           });
         });
         break;
-      case 'after': case 'in': case 'replace': {          // new blocks after / inside / instead of op.k
+      case 'after': case 'before': case 'in': case 'replace': {          // new blocks after / inside / instead of op.k
         var nodes = fragments(S, op.html);
         nodes.forEach(noteKeys);
         var lns = l ? nodes.map(function (n) {
@@ -264,6 +273,23 @@
           var sib = siblings(n)[siblings(n).indexOf(n) + op.dir];
           if (sib) { if (op.dir < 0) sib.before(n); else sib.after(n); }
         });
+        break;
+      case 'put':                                        // drag and drop: next to, or into, another block
+        if (![[S, s], [L, l]].every(function (p, live) {
+          if (!p[0] || !p[1]) return !!live;
+          var root = compOf(op.k) ? p[1].closest('[data-component]') : p[0], ref = root && byKey(root, op.ref);
+          if (!ref || p[1].contains(ref)) return !!live;
+          place(ref, op.how, [p[1]]);
+          return true;
+        })) return false;
+        break;
+      case 'at':                                         // an attribute of the block or of what is inside it
+        [s, l].forEach(function (n) {
+          if (n) holders(n, op.attr).forEach(function (x) { if (x.getAttribute(op.attr) === op.old) x.setAttribute(op.attr, op.v); });
+        });
+        break;
+      case 'css':                                        // phone-only styles, kept in the page's head
+        [S, L].forEach(function (d) { if (d) writePhone(d, op.k, op.css); });
         break;
       case 'del':
         s.remove();
@@ -314,7 +340,7 @@
     }
     return true;
   }
-  function place(n, how, nodes) { n[{ after: 'after', 'in': 'append', replace: 'replaceWith' }[how]].apply(n, nodes); }
+  function place(n, how, nodes) { n[{ after: 'after', before: 'before', 'in': 'append', replace: 'replaceWith' }[how]].apply(n, nodes); }
   function anchors(el) { return [el.closest('a')].concat($$('a', el)).filter(Boolean); }
   function anchorAt(el, i) { return anchors(el)[i]; }
   function noteKeys(root) {
@@ -351,12 +377,19 @@
         tool('Link', 'Add, change or remove a link', function () { editLink(); }, true),
         tool('Style', 'Colour, size and font of the selected words (or the whole block)', function () { openStyle(); }, true)
       ]),
+      h('span', { className: 'ed-group ed-canvas-tools' }, [
+        TEXT_ONLY ? null : tool('+ Add', 'Add text, pictures, columns or whole sections: click, or drag onto the page', openLibrary),
+        TEXT_ONLY ? null : tool('Design', 'Size, spacing, colours and layout of the selected block', openDesign),
+        tool('Layers', 'Every block on the page, including pop-ups and menus', openLayers),
+        IN_FRAME ? null : tool('Phone', 'Edit the page as a phone shows it', function () { openDevice(390, 'Phone'); }),
+        IN_FRAME ? null : tool('Tablet', 'Edit the page as a tablet shows it', function () { openDevice(820, 'Tablet'); })
+      ]),
       h('span', { className: 'ed-group' }, [
         tool('Page', 'Page title, description and all images on this page', openPagePanel),
-        tool('Site data', 'Lists and settings the site renders from its data file', openDataPanel),
+        Object.keys(DATA_FILES).length ? tool('Site data', 'Lists and settings the site renders from its data file', openDataPanel) : null,
         tool('Guide', 'What you can change on this page, and how', openGuide),
         tool('AI', 'Write, rewrite, redesign or build with AI: pick any spot on the page', function () { openAi(); }),
-        NEW_PAGES ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
+        NEW_PAGES && !IN_FRAME ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
       ]),
       status,
       h('span', { className: 'ed-group ed-end' }, [
@@ -368,7 +401,10 @@
         tool('Sign out', 'Sign out of the editor', signOut)
       ])
     ]);
+    if (IN_FRAME) bar.classList.add('ed-bar--slim');
     document.body.append(bar);
+    // Panels stop where the bar begins, however many rows it wraps to.
+    new ResizeObserver(function () { document.documentElement.style.setProperty('--ed-bar', bar.offsetHeight + 'px'); }).observe(bar);
     refreshBar();
   }
   function refreshBar(msg) {
@@ -376,7 +412,7 @@
     if (msg != null) status.textContent = msg;
     else if (n) status.textContent = n + ' unsaved edit' + (n > 1 ? 's' : '') + (pages.length ? ' (also on ' + pages.join(', ').replace(/\.html/g, '') + ')' : '') +
       (editing ? '' : ' · Preview');
-    else status.textContent = editing ? 'Click any text to edit it' : 'Preview: the site works as normal';
+    else status.textContent = editing ? (TEXT_ONLY ? 'Translated page: click any text to edit it. Layout follows the original page' : 'Click any text to edit it, or select a block to move and style it') : 'Preview: the site works as normal';
     saveBtn.disabled = busy || !n;
     saveBtn.textContent = n ? 'Save (' + n + ')' : 'Save';
     undoBtn.disabled = busy || !(opsFor(PAGE).length || draft.hist.length);
@@ -410,7 +446,7 @@
           textContent: '✎ Edit ' + r[3].toLowerCase() + ' (add, change, remove)', on: { click: function () { openDataPanel(r[1], r[2]); } } }));
       });
     });
-    if (!editing && itemBar) itemBar.hidden = true;
+    if (!editing && itemBar) { itemBar.hidden = true; pinned = held = current = null; conceal(); drawFrame(); if (panel) { panel.remove(); panel = null; } }
     if (editing) decorate();
     else if (Object.keys(data).length) Object.keys(data).forEach(function (p) { previewData(p, data[p].obj); });   // redraw without the handles
     else decorate();
@@ -468,6 +504,8 @@
     var inText = e.target.closest && e.target.closest('[contenteditable], input, textarea');
     if ((e.metaKey || e.ctrlKey) && !inText && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
     if ((e.metaKey || e.ctrlKey) && !inText && e.key.toLowerCase() === 'z') { e.preventDefault(); return undo(); }
+    if (!inText && e.target.closest && onCanvasKey(e)) { e.preventDefault(); return; }
+    if (e.key === 'Escape' && editing && inText && inText.hasAttribute('data-e')) { inText.blur(); return; }   // stop typing; Esc again selects the block around
     if (!editing || !e.target.closest || !e.target.closest('[contenteditable]')) return;
     if (e.key === 'Enter' && !e.shiftKey) {             // new blocks come from the item menu
       e.preventDefault();
@@ -488,16 +526,25 @@
       stopPicking();
       return f(el);
     }
+    var hit = e.target.closest('[data-e]'), again = !!hit && pinned === hit;
+    var box = e.target.closest('dialog'), x = e.target.closest('button, a');
+    if (shown.length && (!box || (x && (x.hasAttribute('data-close') || /^close\b/i.test(x.getAttribute('aria-label') || '')))) && !shown.some(function (n) { return n !== box && n.contains(e.target); })) {
+      e.preventDefault(); e.stopPropagation(); syncUnits(); conceal(); unselect(); return refreshBar();   // a click beside a pop-up closes it, as on the site
+    }
+    if (hit && srcEl(keyOf(hit))) select(hit, true); else unselect();
+    if (!e.target.closest('dialog') && opensWhat(e.target) && !e.target.closest('.ed-shown')) refreshBar('This opens something. Use “Open” in its menu to edit what’s inside.');
     var cv = e.target.closest('[data-e-canvas]');
     if (cv === e.target && !cv.children.length) { e.preventDefault(); return openAi(cv, 'in'); }
     var img = e.target.closest('img[data-e]');
     var inUnit = e.target.closest('[contenteditable]');
-    if (img && !inUnit) { e.preventDefault(); e.stopPropagation(); return openImage(img); }
+    if (img && !inUnit && !TEXT_ONLY) { e.preventDefault(); e.stopPropagation(); if (again) openImage(img); else refreshBar('Click the picture again to replace it. Drag its edges to resize it.'); return; }
     var yt = e.target.closest('[data-yt-id]');
+    var vid = e.target.closest('[data-video]');
+    if (vid && !inUnit && !inRegion(vid)) { e.preventDefault(); e.stopPropagation(); return openDesign(); }
     if (yt && !inRegion(yt)) { e.preventDefault(); e.stopPropagation(); return openVideo(yt); }
     var clip = e.target.closest('[data-audio]');
     if (clip && !inRegion(clip)) { e.preventDefault(); e.stopPropagation(); return openClip(clip); }
-    if (inUnit || e.target.closest('a, [type=submit]')) { e.preventDefault(); e.stopPropagation(); }
+    if (inUnit || e.target.closest('a, [type=submit], [data-dialog], [data-href], summary')) { e.preventDefault(); e.stopPropagation(); }
   }
   // Drop-down lists (select boxes) open their options editor instead of the list.
   function onPointerDown(e) {
@@ -728,16 +775,19 @@
   }
 
   /* -------------------------------------------------------------- items */
-  var itemBar, current, linkBtns, held = null;
+  var itemBar, current, linkBtns, openBtn, imgBtn, held = null;
   function buildItemBar() {
     linkBtns = [
       tool('🔗', 'Edit this link (address, text, new tab)', function () { openLink(anchors(current)[0]); }),
       tool('↗', 'Open this link (your edits are kept)', function () { go(anchors(current)[0].href); })
     ];
-    itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, [
+    openBtn = tool('Open', 'Show what this button opens, to edit it', function () { var t = opensWhat(current); if (t) { if (shown.indexOf(t) >= 0) conceal(t); else { reveal(t); refreshBar('Opened. Edit it here; “Open” again closes it.'); } } });
+    var grip = h('button', { type: 'button', className: 'ed-btn ed-grip', title: 'Drag to move this block', textContent: '⠿', 'aria-label': 'Drag to move', on: { pointerdown: function (e) { var el = current; startDrag(e, { el: el, click: function () { select(el, true); } }); } } });
+    itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, TEXT_ONLY ? [openBtn, tool('Design', 'Labels and hints of this block', function () { select(current, true); openDesign(); })] : [
+      grip,
       tool('⤴', 'Select the block around this one (e.g. the whole card or section)', function () {
         var p = current.parentElement.closest('[data-e]');
-        if (p && srcEl(keyOf(p))) { held = p; showItemBar(p); } else refreshBar('Nothing editable around this.');
+        if (p && srcEl(keyOf(p))) select(p, true); else refreshBar('Nothing editable around this.');
       }),
       tool('+', 'Add after this: a new paragraph, heading, button, or something you copied or removed', function () { openAdd(current); }),
       tool('⧉', 'Duplicate this', function () { dup(current); }),
@@ -745,13 +795,16 @@
       tool('↑', 'Move up', function () { move(current, -1); }),
       tool('↓', 'Move down', function () { move(current, 1); }),
       linkBtns[0], linkBtns[1],
-      tool('🎨', 'Colour, size and font of this block', function () { openStyle(current); }),
+      openBtn,
+      imgBtn = tool('Replace', 'Upload another picture, or change its description', function () { openImage(current); }),
+      tool('Design', 'Size, spacing, colours, layout and details of this block', function () { select(current, true); openDesign(); }),
       tool('AI', 'Rewrite this block with AI, redesign it, build inside it, or add after it', function () { openAi(current); }),
       tool('✕', 'Remove this (Undo, or + → paste, brings it back)', function () { del(current); })
     ]);
     document.body.append(itemBar);
     document.addEventListener('pointerover', function (e) {
-      if (!editing || e.target.closest('[data-ed-ui]')) return;
+      if (!editing || dragging || e.target.closest('[data-ed-ui]')) return;
+      if (pinned && pinned.isConnected) return;          // a clicked block stays selected until another is clicked
       // Stay on the block picked with ⤴ or clicked into while the pointer is on it or on what surrounds it
       // (the menu moves when ⤴ is pressed, leaving the pointer over the enclosing section).
       if (held && held.isConnected && (held.contains(e.target) || e.target.contains(held))) return;
@@ -761,9 +814,9 @@
     }, true);
     document.addEventListener('focusin', function (e) {  // typing in a block: its menu acts on that block
       var u = editing && e.target.closest && e.target.closest('[contenteditable][data-e]');
-      if (u) { held = u; showItemBar(u); }
+      if (u && u !== pinned) select(u, true);
     });
-    addEventListener('scroll', function () { if (current && !itemBar.hidden) showItemBar(current); }, { passive: true });
+    addEventListener('scroll', function (e) { if (current && !itemBar.hidden && !(e.target.closest && e.target.closest('[data-ed-ui]'))) showItemBar(current); }, { passive: true, capture: true });
   }
   function rectOf(el) {                                // display:contents boxes have no rect of their own
     var r = el.getBoundingClientRect();
@@ -779,9 +832,14 @@
     current = it;
     var a = anchors(it)[0];
     linkBtns.forEach(function (b) { b.hidden = !(a && a.hasAttribute('href')); });
+    openBtn.hidden = !opensWhat(it);
+    if (imgBtn) imgBtn.hidden = it.tagName !== 'IMG';
     itemBar.hidden = false;
-    itemBar.style.top = Math.max(0, r.top + scrollY - itemBar.offsetHeight + 2) + 'px';
-    itemBar.style.left = Math.max(4, Math.min(r.right + scrollX, innerWidth + scrollX - 8) - itemBar.offsetWidth) + 'px';
+    // Above the block, but always on screen: a tall block's menu waits at the top edge.
+    var low = innerHeight - (bar ? bar.offsetHeight : 0) - itemBar.offsetHeight - 4;
+    itemBar.style.top = Math.max(4, Math.min(r.top - itemBar.offsetHeight + 2, low)) + 'px';
+    itemBar.style.left = Math.max(4, Math.min(r.right, innerWidth - 8) - itemBar.offsetWidth) + 'px';
+    itemBar.style.visibility = r.top + r.height < 0 || r.top > innerHeight ? 'hidden' : '';
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
     it.classList.add('ed-current');
     var comp = it.closest('[data-component]');
@@ -821,7 +879,7 @@
     commit({ t: where, k: keyOf(it), html: nodes.map(function (n) { return n.outerHTML; }).join('') });
     if (where === 'replace') { itemBar.hidden = true; current = null; }
     var live = liveEl(keyOf(nodes[0]));
-    if (live) { showItemBar(live); live.scrollIntoView({ block: 'nearest' }); }
+    if (live) { pinned = held = live; showItemBar(live); drawFrame(); live.scrollIntoView({ block: 'nearest' }); }
     return live;
   }
   function insertAfter(it, html) { return insertAt(it, html, 'after'); }
@@ -831,6 +889,7 @@
     syncUnits();
     commit({ t: 'move', k: keyOf(it), dir: dir });
     showItemBar(it);
+    drawFrame();
   }
   function del(it) {
     var last = siblings(it).length < 2;
@@ -838,8 +897,7 @@
     syncUnits();
     clip(it, 'Removed');
     commit({ t: 'del', k: keyOf(it) });
-    itemBar.hidden = true;
-    current = null;
+    unselect();
   }
 
   // Clipboard: what was copied or removed, newest first, shared by all pages.
@@ -953,10 +1011,10 @@
     return d;
   }
   function drawer(title, body) {
-    $$('.ed-drawer').forEach(function (n) { n.remove(); });
+    $$('.ed-drawer').forEach(function (n) { n.remove(); }); panel = null;
     var d = h('aside', { className: 'ed-drawer', 'data-ed-ui': '' }, [
       h('div', { className: 'ed-drawer__head' }, [h('h2', { textContent: title }),
-        h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { d.remove(); } } })]),
+        h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { d.remove(); if (panel === d) panel = null; } } })]),
       h('div', { className: 'ed-drawer__body' }, body)
     ]);
     document.body.append(d);
@@ -973,6 +1031,9 @@
       h('h3', { textContent: 'Everywhere' }),
       h('ul', { className: 'ed-guide' }, [
         'Click any text on the page and type. Shift+Enter makes a line break.',
+        'Click a block to select it. Drag ⠿ to move it, drag its edges to resize it, and open Design for spacing, colours, columns and more. Esc selects the block around it; Delete removes it; Ctrl/⌘+D duplicates it.',
+        '“+ Add” has ready-made blocks: click one, or drag it to where it should go. “Layers” lists everything on the page, including pop-ups and menus.',
+        '“Phone” and “Tablet” show the page at that size, and you can edit it there. Styles set in the phone view apply to phones only.',
         'Select words, then B / I / Link / Style in the bar. Style sets colour, size and font. Pasted text arrives plain.',
         'Whole sections have a menu too (hover the space around the text): copy a section, move it, remove it, or paste it on another page.',
         'YouTube videos have a “Change video” button: paste a new link. To add one, ⧉ duplicates the block around a video, then change its link.',
@@ -1247,7 +1308,7 @@
   /* ---------------------------------------------------------------- save */
   function fixNav(d, page) {
     $$('header nav a, #mobile-menu nav a', d).forEach(function (a) {
-      if (pageOfHref(a.getAttribute('href')) === page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      if (pageOfHref(a.getAttribute('href'), page) === page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
   }
 
@@ -1333,7 +1394,7 @@
     var started = Date.now();
     (function poll() {
       fetchServed(path).then(function (live) {
-        if (live === expected) return then ? (location.href = then) : location.reload();
+        if (sameFile(live, expected)) return then ? (location.href = then) : location.reload();
         if (Date.now() - started > 4 * 60e3) status.textContent = 'Still publishing after 4 minutes. Check that your deploy succeeded, then Reload.';
         setTimeout(poll, 5000);
       }, function () { setTimeout(poll, 5000); });
@@ -1350,14 +1411,14 @@
       kept.obj = JSON.parse(h.before);
       if (!--kept.n) delete draft.data[h.file];
       writeDraft();
-      return location.reload();
+      return (keepPlace(), location.reload());
     }
     if (!last) return;
     var list = listFor(last);
     list.splice(list.indexOf(last), 1);
     draft.redo.push({ op: last, page: PAGE });
     writeDraft();
-    location.reload();                                  // replaying what's left is simpler than reversing an op
+    (keepPlace(), location.reload());                                  // replaying what's left is simpler than reversing an op
   }
   function redo() {
     syncUnits();
@@ -1370,19 +1431,19 @@
       r.data.seq = ++draft.seq;
       draft.hist.push(r.data);
       writeDraft();
-      return location.reload();
+      return (keepPlace(), location.reload());
     }
     r.op.seq = ++draft.seq;
     listFor(r.op, r.page).push(r.op);
     writeDraft();
-    location.reload();
+    (keepPlace(), location.reload());
   }
   function discard() {
     syncUnits();
-    if (!pending()) return location.reload();
+    if (!pending()) return (keepPlace(), location.reload());
     if (!confirm('Throw away all ' + pending() + ' unsaved edits, on every page?')) return;
     clearDraft();
-    location.reload();
+    (keepPlace(), location.reload());
   }
   async function signOut() {
     syncUnits();
@@ -1403,6 +1464,8 @@
     // ponytail: pages made with "New page" are remembered per browser; the API does not list the repo
     if (NEW_PAGES) myPages().concat(/^[a-z0-9][a-z0-9-]*\.html$/.test(PAGE) ? [PAGE] : []).forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
     DATA_FILES = cfg.dataFiles || {};
+    TEXT_ONLY = (cfg.textPages || []).indexOf(PAGE) >= 0;
+    AI_SERVER = cfg.ai || null;
     GLOBAL_BLOCKS = cfg.globalBlocks || [];
     UPLOAD_DIR = cfg.uploadDir || 'uploads';
     if (cfg.forceVisible) {                         // elements the site reveals on scroll must stay visible while editing
@@ -1411,11 +1474,15 @@
     }
     buildBar();
     buildItemBar();
+    buildCanvas();
     document.addEventListener('input', onInput, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('paste', onPaste, true);
     addEventListener('click', onClick, true);
     addEventListener('mousedown', onPointerDown, true);
+    // A press selects the block, which draws handles under the pointer: they must not catch the click.
+    addEventListener('pointerdown', function (e) { if (!e.target.closest('[data-ed-ui]')) document.documentElement.classList.add('ed-press'); }, true);
+    ['pointerup', 'pointercancel'].forEach(function (t) { addEventListener(t, function () { setTimeout(function () { document.documentElement.classList.remove('ed-press'); }, 0); }, true); });
     addEventListener('submit', function (e) { if (editing) e.preventDefault(); }, true);
     addEventListener('pagehide', syncUnits);
 
@@ -1433,7 +1500,7 @@
       return lock(e.status === 400 || e.status === 404 ? 'This page can’t be edited. ' + e.message : 'Editor unavailable: ' + e.message);
     }
     var live = await fetchServed(PAGE);
-    if (live !== f.content) return waitForPublish(PAGE, f.content, 'A newer version of this page is still publishing. It will refresh by itself when live.');
+    if (!sameFile(live, f.content)) return waitForPublish(PAGE, f.content, 'A newer version of this page is still publishing. It will refresh by itself when live.');
     await loadUploads();
     src = parseHtml(f.content);
     srcSha = f.sha;
@@ -1446,17 +1513,548 @@
     }
     Object.keys(draft.data).forEach(function (p) { previewData(p, draft.data[p].obj); });
     setEditing(true);
-    guideOnce();
+    backToPlace();
+    if (!IN_FRAME) guideOnce();
+  }
+
+  /* -------------------------------------------------------------- canvas */
+  // Direct manipulation: click selects (and stays selected), the ⠿ handle or a library card drags,
+  // the edge handles resize, and the Design panel styles. All of it is ordinary ops, so it undoes,
+  // drafts and saves like typing. Moves follow the page's flow (before / after / inside a block),
+  // never absolute positions, so pages stay responsive.
+  var frameEl, panel = null, pinned = null, dragging = null, shown = [];
+  var IN_FRAME = window.name === 'ed-device';
+  var phoneOnly = null;                               // null: decided by the width of the window
+
+  function select(el, keepScroll) {
+    if (!el || !srcEl(keyOf(el))) return;
+    pinned = held = el;
+    showItemBar(el);
+    if (!keepScroll) bring(el);
+    drawFrame();
+    if (panel) openDesign();
+  }
+  function bring(el) {                                // scroll to it; inside a pop-up only the pop-up scrolls
+    var box = el.closest('dialog'), r = el.getBoundingClientRect();
+    var sheet = innerWidth <= 700 && $('.ed-drawer');       // on a phone the panel covers the lower half
+    if (sheet) return void scrollBy({ top: r.top - 70, behavior: 'instant' });
+    if (r.top >= 60 && r.bottom <= innerHeight - 90) return;
+    if (box) box.scrollTop += r.top - box.getBoundingClientRect().top - 80;
+    else el.scrollIntoView({ block: r.height > innerHeight - 160 ? 'start' : 'center' });
+  }
+  function unselect() {
+    pinned = held = null; current = null;
+    itemBar.hidden = true;
+    $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
+    drawFrame();
+  }
+  function drawFrame() {
+    if (!frameEl) return;
+    var ok = editing && !TEXT_ONLY && pinned && pinned.isConnected;
+    var r = ok && rectOf(pinned);
+    frameEl.hidden = !ok || !r.width;
+    if (frameEl.hidden) return;
+    var b = pinned.getBoundingClientRect();
+    frameEl.classList.toggle('ed-frame--low', b.height < 48);
+    var x1 = Math.max(b.left, 3), x2 = Math.min(b.right, document.documentElement.clientWidth - 9);   // full-width blocks keep their handles on screen
+    frameEl.style.cssText = 'left:' + x1 + 'px;top:' + b.top + 'px;width:' + (x2 - x1) + 'px;height:' + b.height + 'px';
+  }
+  function buildCanvas() {
+    frameEl = h('div', { className: 'ed-frame', 'data-ed-ui': '', hidden: true }, [['e', 'Drag to change the width'], ['s', 'Drag to change the height'], ['se', 'Drag to resize']].map(function (d) {
+      return h('i', { className: 'ed-size ed-size--' + d[0], title: d[1], on: { pointerdown: function (e) { startResize(e, d[0]); } } });
+    }));
+    document.body.append(frameEl);
+    addEventListener('scroll', drawFrame, { passive: true, capture: true });
+    addEventListener('resize', function () { drawFrame(); if (current && !itemBar.hidden) showItemBar(current); });
+    new ResizeObserver(drawFrame).observe(document.body);
+  }
+
+  /* Styles: on the element (every screen), or in one <style data-ed-css> in the page's head (phones). */
+  var PHONE = '@media (max-width:700px){';
+  function phoneMode() { return phoneOnly == null ? innerWidth <= 700 : phoneOnly; }
+  function cleanCss(v) { return String(v == null ? '' : v).replace(/[{}<>;]/g, '').trim(); }
+  function phoneRules(d) {
+    var st = d.querySelector('style[data-ed-css]'), out = {};
+    if (st) st.textContent.replace(/\[data-e="([^"]+)"\]\{([^}]*)\}/g, function (_, k, body) {
+      out[k] = {};
+      body.split(';').forEach(function (p) { var i = p.indexOf(':'); if (i > 0) out[k][p.slice(0, i).trim()] = p.slice(i + 1).replace('!important', '').trim(); });
+    });
+    return out;
+  }
+  function writePhone(d, k, css) {
+    var all = phoneRules(d), st = d.querySelector('style[data-ed-css]');
+    all[k] = css;
+    var lines = Object.keys(all).map(function (key) {
+      var body = Object.keys(all[key]).filter(function (p) { return all[key][p]; }).map(function (p) { return p + ':' + all[key][p] + '!important'; }).join(';');
+      return body && '[data-e="' + key + '"]{' + body + '}';
+    }).filter(Boolean);
+    if (!lines.length) { if (st) st.remove(); return; }
+    if (!st) { st = d.createElement('style'); st.setAttribute('data-ed-css', ''); d.head.append(st); }
+    st.textContent = PHONE + '\n' + lines.join('\n') + '\n}';
+  }
+  function styleOf(el, prop) {
+    if (phoneMode()) return (phoneRules(src)[keyOf(el)] || {})[prop] || '';
+    return srcEl(keyOf(el)).style.getPropertyValue(prop);
+  }
+  function setStyle(el, css) {
+    var k = keyOf(el);
+    Object.keys(css).forEach(function (p) { css[p] = cleanCss(css[p]); });
+    if (phoneMode()) {
+      var now = Object.assign({}, phoneRules(src)[k]);
+      Object.keys(css).forEach(function (p) { if (css[p]) now[p] = css[p]; else delete now[p]; });
+      commit({ t: 'css', id: 'css:' + k, burst: true, k: k, css: now });
+    } else {
+      commit({ t: 'attr', id: 'style:' + k, burst: true, k: k, a: { style: cssText(css, srcEl(k).getAttribute('style')) || null } });
+    }
+    drawFrame();
+    if (current === el) showItemBar(el);
+  }
+
+  /* Resize */
+  function startResize(e, dir) {
+    var el = pinned;
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation();
+    var r = el.getBoundingClientRect(), x = e.clientX, y = e.clientY, was = el.getAttribute('style'), grip = e.target;
+    var isImg = el.tagName === 'IMG', css = {};
+    // What 100% means here: the parent's width, or just this cell when the parent is a grid.
+    el.style.setProperty('width', '100%', 'important'); el.style.setProperty('max-width', 'none', 'important');
+    var room = el.getBoundingClientRect().width || r.width;
+    if (was == null) el.removeAttribute('style'); else el.setAttribute('style', was);
+    grip.setPointerCapture(e.pointerId);
+    function mv(ev) {
+      css = {};
+      if (dir !== 's') {                              // a share of the parent, so it still fits a phone
+        var pct = Math.max(5, Math.min(100, Math.round((r.width + ev.clientX - x) / room * 100)));
+        css.width = pct + '%'; css['max-width'] = '100%';
+        if (isImg && dir === 'e') css.height = 'auto';
+      }
+      if (dir !== 'e') {
+        var hgt = Math.max(16, Math.round(r.height + ev.clientY - y));
+        if (isImg) { css.height = hgt + 'px'; css['object-fit'] = 'cover'; } else css['min-height'] = hgt + 'px';
+      }
+      Object.keys(css).forEach(function (p) { el.style.setProperty(p, css[p], 'important'); });
+      drawFrame();
+      refreshBar((css.width ? 'Width ' + css.width : '') + (css.height && css.height !== 'auto' ? ' Height ' + css.height : css['min-height'] ? ' Height ' + css['min-height'] : ''));
+    }
+    function up() {
+      grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      if (was == null) el.removeAttribute('style'); else el.setAttribute('style', was);
+      if (Object.keys(css).length) setStyle(el, css);
+      if (panel) openDesign();
+    }
+    grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+  }
+
+  /* Drag and drop: what = { el } to move a block, or { html, label } to add one from the library. */
+  function sameScope(a, b) { return gOf(a) === gOf(b) && (!compOf(keyOf(a)) || a.closest('[data-component]') === b.closest('[data-component]')); }
+  function fits(what, ref, how) {
+    var parent = how === 'in' ? ref : ref.parentElement;
+    if (!parent || parent.closest('[data-e][contenteditable]')) return false;   // never inside a line of text
+    var tag = what.el ? what.el.tagName : (/^\s*<([a-z0-9]+)/i.exec(what.html) || [, ''])[1].toUpperCase();
+    var list = /^(UL|OL)$/.test(parent.tagName);
+    if (/^(TBODY|TR|DL|TABLE)$/.test(parent.tagName)) return !!what.el && what.el.parentElement === parent;
+    return list === (tag === 'LI');
+  }
+  function flowsAcross(el) {                          // are its neighbours beside it, or above and below?
+    var sibs = Array.prototype.filter.call(el.parentElement.children, function (n) { return n !== el && n.hasAttribute('data-e') && n.getBoundingClientRect().height; });
+    var r = el.getBoundingClientRect(), n = sibs[0] && sibs[0].getBoundingClientRect();
+    return !!n && Math.min(r.bottom, n.bottom) - Math.max(r.top, n.top) > Math.min(r.height, n.height) / 2;
+  }
+  function dropAt(what, x, y) {
+    var under = document.elementsFromPoint(x, y).filter(function (n) { return !n.closest('[data-ed-ui]'); })[0];
+    var chain = [];
+    for (var n = under && under.closest('[data-e]'); n; n = n.parentElement && n.parentElement.closest('[data-e]')) chain.push(n);
+    chain = chain.filter(function (c) {
+      return srcEl(keyOf(c)) && (!what.el || (c !== what.el && !what.el.contains(c) && sameScope(c, what.el)));
+    });
+    var empty = chain[0] && kindOf(keyOf(chain[0])) === 'i' && !chain[0].children.length && !chain[0].textContent.trim() ? chain[0] : null;
+    if (empty && fits(what, empty, 'in')) return { ref: empty, how: 'in' };
+    var ok = chain.filter(function (c) { return fits(what, c, 'after'); });
+    // A sibling wins (reordering a list of cards); a whole section goes between sections.
+    var ref = what.el && ok.filter(function (c) { return c.parentElement === what.el.parentElement; })[0] ||
+      (what.section || (what.el && what.el.tagName === 'SECTION')) && ok.filter(function (c) { return /^(MAIN|BODY)$/.test(c.parentElement.tagName); })[0] || ok[0];
+    if (!ref) return null;
+    var r = rectOf(ref), across = flowsAcross(ref);
+    var box = ref.getBoundingClientRect();
+    return { ref: ref, across: across, how: (across ? x < box.left + box.width / 2 : y < r.top + r.height / 2) ? 'before' : 'after' };
+  }
+  function startDrag(e, what) {
+    if (e.button) return;
+    e.preventDefault();
+    var x0 = e.clientX, y0 = e.clientY, going = false, at = null, scroller = 0, px = x0, py = y0;
+    var ghost = h('div', { className: 'ed-ghost', 'data-ed-ui': '', textContent: what.label || layerName(what.el) });
+    var line = h('div', { className: 'ed-drop', 'data-ed-ui': '', hidden: true });
+    function find() {
+      at = dropAt(what, px, py);
+      line.hidden = !at;
+      if (!at) return;
+      var r = at.ref.getBoundingClientRect();
+      line.style.cssText = at.how === 'in' ? 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px;opacity:.35'
+        : at.across ? 'left:' + ((at.how === 'before' ? r.left : r.right) - 2) + 'px;top:' + r.top + 'px;width:4px;height:' + r.height + 'px'
+          : 'left:' + r.left + 'px;top:' + ((at.how === 'before' ? r.top : r.bottom) - 2) + 'px;width:' + r.width + 'px;height:4px';
+    }
+    function mv(ev) {
+      px = ev.clientX; py = ev.clientY;
+      if (!going) {
+        if (Math.hypot(px - x0, py - y0) < 5) return;
+        going = true; dragging = what; syncUnits();
+        document.body.append(ghost, line);
+        document.documentElement.classList.add('ed-dragging');
+        if (what.el) what.el.classList.add('ed-lifted');
+        scroller = setInterval(function () {           // near the top or bottom: keep the page moving
+          var d = py < 70 ? -18 : py > innerHeight - 110 ? 18 : 0;
+          if (d) { scrollBy(0, d); find(); }
+        }, 24);
+      }
+      ghost.style.transform = 'translate(' + (px + 14) + 'px,' + (py + 10) + 'px)';
+      find();
+    }
+    function end(drop) {
+      removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', cancel, true); removeEventListener('keydown', esc, true);
+      clearInterval(scroller);
+      ghost.remove(); line.remove(); dragging = null;
+      document.documentElement.classList.remove('ed-dragging');
+      if (what.el) what.el.classList.remove('ed-lifted');
+      if (!going) return what.click && drop ? what.click() : undefined;
+      if (!drop || !at) return refreshBar(drop ? 'Not moved: it can’t go there.' : null);
+      if (what.el) {
+        commit({ t: 'put', k: keyOf(what.el), ref: keyOf(at.ref), how: at.how });
+        select(what.el, true);
+        refreshBar();
+      } else {
+        try { select(insertAt(at.ref, what.html, at.how)); } catch (err) { alert(err.message); }
+      }
+    }
+    function up() { end(true); }
+    function cancel() { end(false); }
+    function esc(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(false); } }
+    addEventListener('pointermove', mv, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', cancel, true); addEventListener('keydown', esc, true);
+  }
+
+  /* Hidden parts: pop-ups, menus and anything behind [hidden] can be opened while editing. Live page only. */
+  function reveal(el) {
+    for (var n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.tagName === 'DIALOG' && !n.open) {
+        var y = scrollY;
+        if (n.hasAttribute('closedby')) { n.edClosedBy = n.getAttribute('closedby'); n.setAttribute('closedby', 'none'); }   // else the browser closes it on every toolbar click
+        n.show(); n.classList.add('ed-shown'); shown.push(n);
+        scrollTo({ top: y, behavior: 'instant' });       // show() focuses, which can move the page behind
+      }
+      else if (n.hasAttribute('hidden')) { n.removeAttribute('hidden'); shown.push(n); }
+    }
+  }
+  function conceal(only) {
+    shown = shown.filter(function (n) {
+      if (only && n !== only) return true;
+      if (n.tagName === 'DIALOG') { n.classList.remove('ed-shown'); if (n.open) n.close(); if (n.edClosedBy) n.setAttribute('closedby', n.edClosedBy); } else n.setAttribute('hidden', '');
+      return false;
+    });
+  }
+  function hiddenNow(el) { return !!el && ((el.tagName === 'DIALOG' && !el.open) || el.hasAttribute('hidden')); }
+  // What a button opens: data-dialog, aria-controls, popovertarget, or a link to #a-dialog.
+  function opensWhat(el) {
+    var o = el && el.closest && el.closest('[data-dialog], [aria-controls], [popovertarget], a[href^="#"]');
+    if (!o) return null;
+    var id = o.getAttribute('data-dialog') || o.getAttribute('aria-controls') || o.getAttribute('popovertarget') || o.getAttribute('href').slice(1);
+    var t = id && document.getElementById(id);
+    return t && (t.tagName === 'DIALOG' || hiddenNow(t) || shown.indexOf(t) >= 0) ? t : null;
+  }
+
+  /* Layers: the page as a list of blocks, hidden ones included. */
+  function openLayers() {
+    if (!src) return;
+    function kids(el) {
+      return Array.prototype.reduce.call(el.children, function (out, c) {
+        if (c.hasAttribute('data-ed-ui') || /^(SCRIPT|STYLE|SVG)$/i.test(c.tagName) || c.getAttribute('aria-hidden') === 'true') return out;
+        var own = c.hasAttribute('data-e') && srcEl(keyOf(c));
+        return out.concat(own || c.tagName === 'DIALOG' || c.hasAttribute('data-component') ? [c] : kids(c));
+      }, []);
+    }
+    function row(el) {
+      var keyed = el.hasAttribute('data-e'), hid = hiddenNow(el) || !el.getClientRects().length;
+      var name = el.tagName === 'DIALOG' ? 'Pop-up: ' + (($('h1,h2,h3,h4', el) || el).textContent.replace(/\s+/g, ' ').trim().slice(0, 40) || el.id)
+        : el.hasAttribute('data-component') ? 'Shared: ' + el.getAttribute('data-component') : layerName(el);
+      var btn = h('button', { type: 'button', className: 'ed-layer', title: hid ? 'Hidden until opened. Click to show it.' : 'Select it on the page', on: { click: function (e) {
+        e.preventDefault(); e.stopPropagation();
+        reveal(el);
+        var t = keyed ? el : $('[data-e]', el);
+        if (t) { reveal(t); select(t); }
+        bring(el);
+        var tag = $('small', btn); if (tag) tag.remove();
+        showItemBar(t || el);
+      } } }, [h('span', { textContent: name }), hid && h('small', { textContent: 'hidden' })]);
+      var sub = kindOf(keyed ? keyOf(el) : 'i0') === 't' ? [] : kids(el);
+      if (!sub.length) return h('li', {}, [btn]);
+      var det = h('details', { on: { toggle: function () { if (det.open && !det.edFull) { det.edFull = true; det.append(h('ul', {}, sub.map(row))); } } } }, [h('summary', {}, [btn])]);
+      return h('li', {}, [det]);
+    }
+    drawer('Layers', [h('p', { className: 'ed-note', textContent: 'Every block on this page, including pop-ups and menus you normally can’t see. Click a name to select it.' }),
+      h('ul', { className: 'ed-layers' }, kids(document.body).map(row))]);
+  }
+  function layerName(el) {
+    var names = { SECTION: 'Section', HEADER: 'Header', FOOTER: 'Footer', NAV: 'Menu', UL: 'List', OL: 'List', LI: 'Item', IMG: 'Image', FIGURE: 'Picture', A: 'Link', BUTTON: 'Button', P: 'Text', H1: 'Heading', H2: 'Heading', H3: 'Heading', H4: 'Heading', ARTICLE: 'Card', FORM: 'Form', MAIN: 'Page', ASIDE: 'Side block', BLOCKQUOTE: 'Quote' };
+    var head = kindOf(keyOf(el)) === 't' ? el : $('h1,h2,h3,h4', el) || el;
+    var text = (el.tagName === 'IMG' ? el.alt : head.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    return (names[el.tagName] || 'Block') + (text ? ': ' + text.slice(0, 40) + (text.length > 40 ? '…' : '') : '');
+  }
+
+  /* Block library: click to add after the selected block, or drag to a spot. */
+  var PIC = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='500'%3E%3Crect width='100%25' height='100%25' fill='%23a39580'/%3E%3C/svg%3E";
+  var CARD = '<div data-e="i0"><h3 data-e="t0">Title</h3><p data-e="t0">A short line about it.</p></div>';
+  var LIBRARY = HOOKS.library || [
+    ['Text', 'Heading', '<h2 data-e="t0">New heading</h2>'],
+    ['Text', 'Paragraph', '<p data-e="t0">New paragraph. Click to write.</p>'],
+    ['Text', 'Quote', '<blockquote data-e="t0">“Something worth repeating.”</blockquote>'],
+    ['Text', 'List', '<ul data-e="i0" data-e-list=""><li data-e="t0">First point</li><li data-e="t0">Second point</li><li data-e="t0">Third point</li></ul>'],
+    ['Text', 'Button', '<a class="button" href="#" data-e="t0">New button</a>'],
+    ['Media', 'Image', '<img src="' + PIC + '" alt="" width="800" height="500" style="max-width:100%;height:auto" data-e="m0">'],
+    ['Media', 'YouTube video', '<div data-e="i0"><iframe src="https://www.youtube.com/embed/aqz-KE-bpKQ" title="Video" loading="lazy" allowfullscreen style="width:100%;aspect-ratio:16/9;border:0"></iframe></div>'],
+    ['Layout', 'Section', '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">New section</h2><p data-e="t0">Say what it is about.</p></section>'],
+    ['Layout', 'Text and image', '<section data-e="i0" style="padding:64px 24px"><div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:32px;align-items:center"><div data-e="i0"><h2 data-e="t0">Heading</h2><p data-e="t0">A few lines beside the picture.</p></div><div data-e="i0"><img src="' + PIC + '" alt="" width="800" height="500" style="width:100%;height:auto" data-e="m0"></div></div></section>'],
+    ['Layout', 'Three cards', '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">Heading</h2><div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:24px">' + CARD + CARD + CARD + '</div></section>'],
+    ['Layout', 'Two columns', '<div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:24px">' + CARD + CARD + '</div>'],
+    ['Layout', 'Divider', '<hr data-e="i0">'],
+    ['Layout', 'Space', '<div data-e="i0" aria-hidden="true" style="height:48px"></div>']
+  ];
+  function lastBlock() {
+    var main = $('main') || document.body;
+    var all = Array.prototype.filter.call(main.children, function (n) { return n.hasAttribute('data-e') && srcEl(keyOf(n)); });
+    return all[all.length - 1] || aiDefaultTarget();
+  }
+  function addBlock(html, section) {
+    var t = pinned && pinned.isConnected ? pinned : null;
+    if (t && section) for (var n = t; n && n !== document.body; n = n.parentElement) if (n.hasAttribute('data-e') && n.parentElement.tagName === 'MAIN') t = n;
+    while (t && !fits({ html: html }, t, 'after')) t = t.parentElement && t.parentElement.closest('[data-e]');
+    t = t || lastBlock();
+    if (!t) return alert('Select a block on the page first.');
+    try { select(insertAt(t, html, t.hasAttribute('data-e-canvas') ? 'in' : 'after')); } catch (e) { alert(e.message); }
+  }
+  function openLibrary() {
+    var groups = {};
+    LIBRARY.forEach(function (b) { (groups[b[0]] = groups[b[0]] || []).push([b[1], b[2]]); });
+    var saved = clips().map(function (c) { return [c.label, c.html]; });
+    if (saved.length) groups['Copied or removed'] = saved;
+    var body = [h('p', { className: 'ed-note', textContent: 'Drag a block onto the page, or click it to add it after the selected one.' })];
+    Object.keys(groups).forEach(function (g) {
+      body.push(h('h3', { textContent: g }), h('div', { className: 'ed-lib' }, groups[g].map(function (b) {
+        var section = /^\s*<section/i.test(b[1]), add = function () { addBlock(b[1], section); };
+        return h('button', { type: 'button', className: 'ed-choice', textContent: b[0], on: {
+          pointerdown: function (e) { startDrag(e, { html: b[1], label: b[0], section: section, click: add }); },
+          keydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); add(); } }
+        } });
+      })));
+    });
+    drawer('Add a block', body);
+  }
+
+  /* Details: links, labels, hints and other attributes that belong to the selected block. */
+  var ATTRS = [['href', 'Link address'], ['data-href', 'Card link'], ['data-video', 'Video link'], ['placeholder', 'Hint in the empty field'],
+    ['aria-label', 'Name for screen readers'], ['title', 'Tooltip'], ['datetime', 'Date (YYYY-MM-DD)']].concat(HOOKS.attributes || []);
+  var URLISH = /^(href|src|poster|data-href|data-video|data-full)$/;
+  function holders(owner, a) {
+    return [owner].concat($$('[' + a + ']', owner)).filter(function (n) { return n.hasAttribute(a) && !n.closest('[data-ed-ui]') && (n === owner || n.closest('[data-e]') === owner); });
+  }
+  function detailFields(el) {
+    var k = keyOf(el), s = srcEl(k), out = [];
+    ATTRS.forEach(function (A) {
+      if (TEXT_ONLY && !/^(aria-label|placeholder|title)$/.test(A[0])) return;
+      var seen = [];
+      holders(s, A[0]).forEach(function (n) {
+        var v = n.getAttribute(A[0]);
+        if (seen.indexOf(v) >= 0) return;                // the same value twice (a player and its button) is one field
+        seen.push(v);
+        var inp = h('input', { value: v, on: { change: function () {
+          var nv = this.value.trim();
+          if (URLISH.test(A[0]) && !safeUrl(nv)) { alert('That address can’t be used.'); this.value = v; return; }
+          commit({ t: 'at', k: k, attr: A[0], old: v, v: nv });
+          v = nv;
+        } } });
+        out.push(h('label', { className: 'ed-field' }, [h('span', { textContent: A[1] }), inp]));
+      });
+    });
+    return out;
+  }
+
+  /* Design panel */
+  var RANGES = { 'font-size': [10, 96], 'gap': [0, 120], 'border-radius': [0, 80], 'padding': [0, 200], 'margin': [0, 200], 'width': [5, 100], 'max-width': [200, 1600], 'min-height': [0, 1000] };
+  function openDesign() {
+    var el = pinned || current;
+    if (panel) { var top = $('.ed-drawer__body', panel).scrollTop; panel.remove(); panel = null; }
+    if (!el || !el.isConnected || !srcEl(keyOf(el))) {
+      panel = drawer('Design', [h('p', { className: 'ed-note', textContent: 'Click anything on the page to select it.' })]);
+      return tie();
+    }
+    if (pinned !== el) { pinned = held = el; showItemBar(el); drawFrame(); }
+    var now = getComputedStyle(el), kind = kindOf(keyOf(el)), box = /grid|flex/.test(now.display) || el.children.length > 1;
+    function field(label, input) { return h('label', { className: 'ed-field' }, [h('span', { textContent: label }), input]); }
+    function put(prop, v) { var c = {}; c[prop] = v; setStyle(el, c); }
+    function slide(label, prop, unit) {
+      unit = unit || 'px';
+      var own = styleOf(el, prop), r = RANGES[prop.replace(/-(top|right|bottom|left)$/, '')] || [0, 200];
+      var num = parseFloat(own || (unit === 'px' ? now.getPropertyValue(prop) : '')) ;
+      var range = h('input', { type: 'range', min: r[0], max: r[1], value: isNaN(num) ? (unit === '%' ? 100 : 0) : num, 'aria-label': label });
+      var text = h('input', { className: 'ed-num', value: own, placeholder: isNaN(num) ? 'auto' : Math.round(num) + unit, 'aria-label': label + ' value' });
+      range.addEventListener('input', function () { text.value = range.value + unit; put(prop, text.value); });
+      text.addEventListener('change', function () { var v = text.value.trim(); if (/^-?\d+(\.\d+)?$/.test(v)) v += unit; text.value = v; put(prop, v); });
+      return h('div', { className: 'ed-slide', 'data-prop': prop }, [h('span', { textContent: label }), range, text]);
+    }
+    function choose(label, prop, opts) {
+      var own = styleOf(el, prop), g = h('div', { className: 'ed-seg', role: 'group', 'aria-label': label });
+      opts.forEach(function (o) {
+        g.append(h('button', { type: 'button', textContent: o[1], title: o[2] || o[1], 'aria-pressed': String(own === o[0]), on: { click: function () {
+          var off = this.getAttribute('aria-pressed') === 'true';
+          $$('button', g).forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+          if (!off) this.setAttribute('aria-pressed', 'true');
+          put(prop, off ? '' : o[0]);
+        } } }));
+      });
+      return h('div', { className: 'ed-field', 'data-prop': prop }, [h('span', { textContent: label }), g]);
+    }
+    // The site's own colours first, so a page keeps its palette (and its dark theme).
+    function colour(label, prop) {
+      var own = styleOf(el, prop);
+      var any = h('input', { type: 'color', value: toHex(own) || toHex(now.getPropertyValue(prop)) || '#000000', 'aria-label': label + ': any colour', on: { input: function () { put(prop, this.value); mark(''); } } });
+      var row = h('div', { className: 'ed-swatches' }, siteColours().map(function (c) {
+        return h('button', { type: 'button', title: c, 'data-v': 'var(' + c + ')', style: 'background:var(' + c + ')', on: { click: function () { put(prop, 'var(' + c + ')'); mark('var(' + c + ')'); } } });
+      }).concat(any, h('button', { type: 'button', className: 'ed-none', textContent: 'Reset', on: { click: function () { put(prop, ''); mark(''); } } })));
+      function mark(v) { $$('[data-v]', row).forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === v)); }); }
+      mark(own);
+      return h('div', { className: 'ed-field', 'data-prop': prop }, [h('span', { textContent: label }), row]);
+    }
+    function group(name, open, nodes) { return h('details', { className: 'ed-group-d', open: open }, [h('summary', { textContent: name })].concat(nodes)); }
+    var bc = h('p', { className: 'ed-crumbs' });
+    for (var n = el, path = []; n; n = n.parentElement && n.parentElement.closest('[data-e]')) if (srcEl(keyOf(n))) path.unshift(n);
+    path.slice(-4).forEach(function (p) { bc.append(h('button', { type: 'button', textContent: layerName(p).slice(0, 26), 'aria-current': String(p === el), on: { click: function () { select(p); } } })); });
+    var scope = h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'Which screens' }, [[false, 'All screens'], [true, 'Phones only']].map(function (o) {
+      return h('button', { type: 'button', textContent: o[1], 'aria-pressed': String(phoneMode() === o[0]), on: { click: function () { phoneOnly = o[0]; openDesign(); } } });
+    }));
+    var sides = ['top', 'right', 'bottom', 'left'];
+    var details = detailFields(el);
+    var media = [
+      kind === 'm' && tool('Replace image', 'Upload another picture, or change its description', function () { openImage(el); }),
+      tool('Background image', 'Put a picture behind this block', function () { pickBackground(el); }),
+      /url\(/.test(srcEl(keyOf(el)).style.backgroundImage) && tool('Remove background', 'Take the picture away', function () { setStyle(el, { 'background-image': '', 'background-size': '', 'background-position': '' }); openDesign(); }),
+      tool('Edit HTML', 'Change this block’s HTML by hand', function () { openAi(el); })
+    ].filter(Boolean);
+    var fresh = !$('.ed-drawer') && top == null;
+    panel = drawer('Design', [bc].concat(TEXT_ONLY ? [] : [scope, phoneMode() && h('p', { className: 'ed-note', textContent: 'Style changes below apply to screens up to 700 px wide.' })], [
+      details.length && group('Details', true, details)
+    ], TEXT_ONLY ? [] : [
+      group('Text', kind === 't', [slide('Size', 'font-size'),
+        choose('Align', 'text-align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]),
+        choose('Weight', 'font-weight', [['300', 'Light'], ['400', 'Normal'], ['600', 'Semi'], ['700', 'Bold']]),
+        choose('Line height', 'line-height', [['1.1', 'Tight'], ['1.4', 'Normal'], ['1.7', 'Loose']]),
+        colour('Colour', 'color')]),
+      box && kind !== 't' && group('Layout', true, [
+        choose('Arrange', 'display', [['block', 'Stack'], ['flex', 'Row'], ['grid', 'Grid']]),
+        choose('Columns', 'grid-template-columns', [1, 2, 3, 4].map(function (c) { return ['repeat(' + c + ', minmax(0px, 1fr))', String(c), c + ' column' + (c > 1 ? 's' : '') + ' (with Grid)']; })),
+        slide('Gap', 'gap'),
+        choose('Across', 'justify-content', [['flex-start', 'Start'], ['center', 'Centre'], ['flex-end', 'End'], ['space-between', 'Spread']]),
+        choose('Up and down', 'align-items', [['start', 'Top'], ['center', 'Middle'], ['end', 'Bottom'], ['stretch', 'Fill']])]),
+      group('Size', false, [slide('Width', 'width', '%'), slide('Widest', 'max-width'), slide('Shortest height', 'min-height'),
+        choose('Place', 'margin-inline', [['0px auto', 'Left'], ['auto', 'Centre'], ['auto 0px', 'Right']])]),
+      group('Space inside', false, sides.map(function (s) { return slide(s[0].toUpperCase() + s.slice(1), 'padding-' + s); })),
+      group('Space outside', false, sides.map(function (s) { return slide(s[0].toUpperCase() + s.slice(1), 'margin-' + s); })),
+      group('Look', false, [colour('Background', 'background-color'), slide('Rounded corners', 'border-radius'),
+        choose('Border', 'border', [['1px solid', 'Thin'], ['2px solid', 'Medium'], ['4px solid', 'Thick']]),
+        choose('Shadow', 'box-shadow', [['0 2px 8px rgba(0, 0, 0, 0.18)', 'Soft'], ['0 12px 32px rgba(0, 0, 0, 0.28)', 'Deep']]),
+        choose('Show', 'display', [['none', 'Hide']])]),
+      h('p', { className: 'ed-ai-run' }, media),
+      h('p', { className: 'ed-ai-run' }, [tool('Reset styles', 'Remove every style set here, on this block', function () {
+        if (phoneMode()) commit({ t: 'css', k: keyOf(el), css: {} }); else commit({ t: 'attr', k: keyOf(el), a: { style: null } });
+        drawFrame(); openDesign();
+      })])
+    ]));
+    tie();
+    if (fresh && innerWidth <= 700) bring(el);
+    if (top) $('.ed-drawer__body', panel).scrollTop = top;
+    function tie() { panel.classList.add('ed-design'); }
+  }
+  var colourNames = null;
+  function siteColours() {
+    if (colourNames) return colourNames;
+    var seen = {}, probe = h('i');
+    Array.prototype.forEach.call(document.styleSheets, function (ss) {
+      try {
+        (function walk(rules) {
+          Array.prototype.forEach.call(rules, function (r) {
+            if (r.style && /(^|,)\s*(:root|html|body)/.test(r.selectorText || '')) for (var i = 0; i < r.style.length; i++) if (/^--(?!ed-)/.test(r.style[i])) seen[r.style[i]] = 1;
+            if (r.cssRules) walk(r.cssRules);
+          });
+        })(ss.cssRules);
+      } catch (e) { /* another origin's sheet */ }
+    });
+    document.body.append(probe);
+    var used = {};
+    colourNames = Object.keys(seen).filter(function (n) {
+      probe.style.color = ''; probe.style.color = 'var(' + n + ')';
+      var raw = getComputedStyle(document.body).getPropertyValue(n).trim();
+      if (!raw || !CSS.supports('color', raw)) return false;
+      var c = getComputedStyle(probe).color;
+      return used[c] ? false : (used[c] = 1);
+    }).slice(0, 14);
+    probe.remove();
+    return colourNames;
+  }
+  function pickBackground(el) {
+    var f = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', on: { change: async function () {
+      if (!f.files[0]) return;
+      try {
+        var up = await prepareImage(f.files[0]);
+        setStyle(el, { 'background-image': 'url("/' + up.path + '")', 'background-size': 'cover', 'background-position': 'center' });
+        openDesign();
+      } catch (e) { alert(e.message); }
+    } } });
+    f.click();
+  }
+
+  /* Phone and tablet: the real page in a narrow frame, with this same editor running inside it. */
+  function openDevice(w, name) {
+    syncUnits();
+    var fr = h('iframe', { src: location.pathname, title: name + ' view', style: 'width:' + w + 'px' });
+    fr.name = 'ed-device';
+    var box = h('div', { className: 'ed-device', 'data-ed-ui': '' }, [
+      h('p', {}, [h('strong', { textContent: name + ' · ' + w + ' px' }), h('span', { textContent: w <= 700 ? 'Edit right here. Style changes made in this view apply to phones only.' : 'Edit right here.' }),
+        tool('Back to desktop', 'Your edits are kept', function () { box.remove(); keepPlace(); location.reload(); })]), fr]);
+    document.body.append(box);
+  }
+
+  // Undo and redo replay the draft on a fresh page: come back to the same spot with the same block selected.
+  function keepPlace() {
+    try { sessionStorage.setItem('ed-place', JSON.stringify({ p: PAGE, y: scrollY, k: pinned && keyOf(pinned), d: !!panel })); } catch (e) { /* storage off */ }
+  }
+  function backToPlace() {
+    try {
+      var s = JSON.parse(sessionStorage.getItem('ed-place') || 'null');
+      sessionStorage.removeItem('ed-place');
+      if (!s || s.p !== PAGE) return;
+      scrollTo({ top: s.y, behavior: 'instant' });
+      var el = s.k && liveEl(s.k);
+      if (el) { reveal(el); select(el, true); if (s.d) openDesign(); }
+    } catch (e) { /* storage off */ }
+  }
+  function onCanvasKey(e) {                            // true when handled; never while typing
+    var mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
+    if (!editing || !pinned || TEXT_ONLY || e.target.closest('[data-ed-ui]')) return false;
+    if (e.key === 'Escape') { var p = pinned.parentElement.closest('[data-e]'); if (p && srcEl(keyOf(p))) select(p, true); else unselect(); return true; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { del(pinned); return true; }
+    if (mod && key === 'd') { dup(pinned); return true; }
+    if (mod && key === 'c' && getSelection().isCollapsed) { clip(pinned, 'Copied'); refreshBar('Copied. Select where it should go, then paste.'); return true; }
+    if (mod && key === 'v' && clips()[0]) { addBlock(clips()[0].html, /^\s*<section/i.test(clips()[0].html)); return true; }
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { move(pinned, e.key === 'ArrowUp' ? -1 : 1); return true; }
+    return false;
   }
 
   /* ------------------------------------------------------------------- ai */
-  // Free AI through OpenRouter or opencode Zen, called straight from the browser. API keys go only
-  // to the chosen provider and are stored encrypted (see aiVault). Every result passes through
+  var AI_SERVER = null;    // from /api/config when the back end relays AI calls: { ids: [provider], keys: [providers it holds a key for] }
+  // AI relayed by the back end when it can (src/ai.js), else OpenRouter straight from the browser.
+  // Keys pasted here go only to the chosen provider and are stored encrypted (see aiVault). Every result passes through
   // aiSanitize and is committed as an ordinary op, so AI edits undo, draft and save like typed
   // changes.
   var aiCtx = null, aiModelCache = {}, aiPanel = null, aiPos = null, picking = null;
 
-  // AI providers the editor can talk to. Both are OpenAI-compatible: POST {base}/chat/completions.
+  // AI providers the editor can talk to.
   // Each keeps its own key and model, so switching back and forth loses nothing.
   var AI_PROVIDERS = {
     openrouter: {
@@ -1475,43 +2073,24 @@
           .map(function (m) { return [m.id, m.name + (/:free$/.test(m.id) ? ' (free)' : '')]; });
       }
     },
-    opencode: {
-      label: 'opencode Zen',
-      // ponytail: hidden while Zen sends no CORS headers (every /zen/v1 route fails from a browser).
-      // Drop this line once a page can call it; the rest still works.
-      hidden: true,
-      base: 'https://opencode.ai/zen/v1',
-      keyHint: 'Zen key from opencode.ai/auth',
-      keyHelp: 'Zen key from opencode.ai/auth.',
-      defaultModel: 'nemotron-3-ultra-free',
-      defaultLabel: 'nemotron-3-ultra-free (free)',
-      headers: function (key) { return { 'Authorization': 'Bearer ' + key }; },
-      // The list comes from models.dev, the catalogue opencode itself reads (Zen's own /models is
-      // CORS-blocked too). It says what each model costs and which API it speaks: no provider.npm
-      // means /chat/completions; the rest use /messages, /responses or Google's shape.
-      models: async function () {
-        var d = await (await fetch('https://models.dev/api.json')).json(), ms = (d.opencode && d.opencode.models) || {};
-        return Object.keys(ms).map(function (id) { return ms[id]; })
-          .filter(function (m) {
-            var npm = m.provider && m.provider.npm, out = m.modalities && m.modalities.output;
-            return (!npm || npm === '@ai-sdk/openai-compatible') && m.status !== 'deprecated' && (!out || out.indexOf('text') >= 0);
-          })
-          .map(function (m) {
-            var free = !!m.cost && +m.cost.input === 0 && +m.cost.output === 0;
-            return [m.id, (m.name || m.id) + (free ? ' (free)' : ''), free];
-          })
-          .sort(function (a, b) { return b[2] - a[2] || a[1].localeCompare(b[1]); })
-          .map(function (m) { return [m[0], m[1]]; });
-      }
-    }
+    // The rest go through the back end (src/ai.js), which has their addresses and, often, their keys.
+    opencode: { label: 'opencode', relay: true, keyHint: 'opencode key', keyHelp: 'Key from opencode.ai/auth.', defaultModel: 'big-pickle', defaultLabel: 'Big Pickle (free)' },
+    cloudflare: { label: 'Cloudflare Workers AI', relay: true, keyHint: '', keyHelp: '', defaultModel: '' },
+    anthropic: { label: 'Claude (Anthropic)', relay: true, keyHint: 'sk-ant-…', keyHelp: 'Key from platform.claude.com.', defaultModel: 'claude-opus-5-6', defaultLabel: 'Claude Opus 5.6' },
+    gemini: { label: 'Google Gemini', relay: true, keyHint: 'Gemini API key', keyHelp: 'Key from aistudio.google.com.', defaultModel: '' },
+    openai: { label: 'OpenAI', relay: true, keyHint: 'sk-…', keyHelp: 'Key from platform.openai.com.', defaultModel: '' },
+    groq: { label: 'Groq', relay: true, keyHint: 'gsk_…', keyHelp: 'Key from console.groq.com.', defaultModel: '' }
   };
+  function serverKey(id) { return !!AI_SERVER && AI_SERVER.keys.indexOf(id) >= 0; }
+  // Through the server only when needed: it holds the key, or the provider refuses calls from a web page.
+  function relayed(id) { return serverKey(id) || (!!AI_SERVER && !!AI_PROVIDERS[id].relay && AI_SERVER.ids.indexOf(id) >= 0); }   // set by the site's owner: nothing to paste
 
-  function aiHas(id) { return !!AI_PROVIDERS[id] && !AI_PROVIDERS[id].hidden; }
+  function aiHas(id) { return !!AI_PROVIDERS[id] && (relayed(id) || !AI_PROVIDERS[id].relay); }
 
   // Settings in localStorage (ed-ai): { provider, models: {provider: model id}, sealed: {provider: encrypted key} }.
   function aiRaw() { try { var s = JSON.parse(localStorage.getItem(AI_KEY)); return s && typeof s === 'object' ? s : {}; } catch (e) { return {}; } }
   function aiSettings() {
-    var def = aiHas(AI_HOOKS.provider) ? AI_HOOKS.provider : 'openrouter';
+    var def = aiHas(AI_HOOKS.provider) ? AI_HOOKS.provider : (AI_SERVER && AI_SERVER.keys.filter(aiHas)[0]) || 'openrouter';
     var s = aiRaw(), d = { provider: aiHas(s.provider) ? s.provider : def, models: {}, sealed: s.sealed || {} };
     if (AI_HOOKS.model) d.models[def] = AI_HOOKS.model;          // the hook's default, until the owner picks one
     if (!s.provider && s.model) d.models.openrouter = s.model;  // the earliest single-OpenRouter shape
@@ -1568,7 +2147,11 @@
     opts = opts || {};
     var s = aiSettings(), p = AI_PROVIDERS[s.provider] || AI_PROVIDERS.openrouter;
     var key = await aiGetKey(s.provider), model = s.models[s.provider] || p.defaultModel;
-    if (!key) throw new Error('No ' + p.label + ' API key yet. Add one under “Model & key” (' + p.keyHint + ').');
+    if (!model) throw new Error('Choose a model under “Model & key” first.');
+    if (!key && !serverKey(s.provider)) throw new Error('No ' + p.label + ' API key yet. Add one under “Model & key” (' + p.keyHint + ').');
+    if (relayed(s.provider)) {
+      return aiRead((await aiRelay('ai', key, { provider: s.provider, model: model, system: system, user: user, json: !!opts.json, maxTokens: opts.maxTokens })).text, opts);
+    }
     var body = {
       model: model,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
@@ -1596,6 +2179,17 @@
     }
     var content = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
     if (!content) throw new Error('The model returned nothing. Try again, or pick another model.');
+    return aiRead(content, opts);
+  }
+  async function aiRelay(path, key, body) {
+    var hd = key ? { 'x-ai-key': key } : {};
+    if (body) hd['content-type'] = 'application/json';
+    var r = await fetch('/api/' + path, body ? { method: 'POST', headers: hd, body: JSON.stringify(body) } : { headers: hd, cache: 'no-store' });
+    var d = await r.json().catch(function () { return {}; });
+    if (!r.ok) throw new Error(d.error || 'Error ' + r.status);
+    return d;
+  }
+  function aiRead(content, opts) {
     if (opts.json) {
       var jm = /\{[\s\S]*\}/.exec(String(content));
       if (!jm) throw new Error('Expected JSON from the model. Try again, or pick another model.');
@@ -1608,7 +2202,11 @@
   async function aiModels(pid) {
     if (aiModelCache[pid]) return aiModelCache[pid];
     var p = AI_PROVIDERS[pid];
-    var list = await p.models();
+    var list = relayed(pid)
+      ? (await aiRelay('ai?provider=' + pid, await aiGetKey(pid))).models.map(function (m) { return [m.id, m.name + (m.free ? ' (free)' : '')]; })
+      : await p.models();
+    if (!list.length) return p.defaultModel ? [[p.defaultModel, p.defaultLabel]] : [];   // not cached: a key may come
+    if (!p.defaultModel) return (aiModelCache[pid] = list);
     return (aiModelCache[pid] = [[p.defaultModel, p.defaultLabel]]
       .concat(list.filter(function (m) { return m[0] !== p.defaultModel; })));
   }
@@ -1722,6 +2320,7 @@
     return all[all.length - 1] || null;
   }
   function aiDefaultTarget() {
+    if (pinned && pinned.isConnected) return pinned;      // the selected block
     var c = $('[data-e-canvas]'), a = aiAnchor();
     if (c && !c.children.length) return c;
     return (a && liveEl(keyOf(a))) || c;
@@ -1774,7 +2373,7 @@
     var s = aiSettings(), pid = s.provider, p = AI_PROVIDERS[pid];
     var result = null, running = false;
     var keyIn = h('input', { type: 'password', value: await aiGetKey(pid), placeholder: p.keyHint, autocomplete: 'off', spellcheck: false,
-      on: { change: function () { aiSetKey(pid, this.value.trim()); } } });
+      on: { change: async function () { await aiSetKey(pid, this.value.trim()); delete aiModelCache[pid]; loadModels(); } } });
     var provSel = h('select', { className: 'ed-select', 'data-ai': 'provider', on: { change: async function () {
       await aiSetKey(pid, keyIn.value.trim());                 // keep what was typed before switching
       var next = this.value;
@@ -1793,15 +2392,18 @@
       setModel(v);
     } } });
     var want = s.models[pid] || p.defaultModel;
-    modelSel.append(h('option', { value: want, textContent: want }));
+    modelSel.append(h('option', { value: want, textContent: want || 'Add a key to see the models' }));
     var note = h('p', { className: 'ed-note', role: 'status' });
-    aiModels(pid).then(function (list) {
+    function loadModels() { return aiModels(pid).then(function (list) {
+      if (!list.length) return;
+      if (!want) { want = list[0][0]; setModel(want); }
       modelSel.textContent = '';
       list.forEach(function (m) { modelSel.append(h('option', { value: m[0], textContent: m[1], selected: m[0] === want })); });
       if (!list.some(function (m) { return m[0] === want; })) modelSel.append(h('option', { value: want, textContent: want, selected: true }));
-    }).catch(function () {
-      note.textContent = 'Could not load the model list (offline, or the provider is blocked). A typed model id still works.';
-    });
+    }).catch(function (e) {
+      note.textContent = 'Could not load the model list: ' + e.message + ' A typed model id still works.';
+    }); }
+    loadModels();
 
     var targetLabel = h('code', { className: 'ed-ai-target' });
     var modeSel = h('select', { className: 'ed-select', 'data-ai': 'mode', on: { change: function () { clearResult(); syncMode(); } } },
@@ -1887,7 +2489,7 @@
         after: 'Write new HTML to insert right AFTER the element below, as its sibling: one or more top-level elements that fit there.\nInstruction: ' + inst + json + where
       }[m];
       try {
-        var out = await aiAsk(buildDesignContext(), ask, { json: m !== 'edit', maxTokens: m === 'edit' ? 1200 : 4000 });
+        var out = await aiAsk(buildDesignContext(), ask, { json: m !== 'edit', maxTokens: m === 'edit' ? 4000 : 12000 });
         var html = m === 'edit' ? aiSanitize(out, 'text') : aiSanitize(out && out.html, 'section');
         if (!html || !html.trim()) throw new Error('The model returned empty content. Try again.');
         if (m === 'edit' && !aiSameKeys(sk, html)) throw new Error('That would have changed the block’s structure, so it was left alone. Try again, or choose “Redesign it”.');
@@ -1935,11 +2537,11 @@
     var panel = aiPanel = h('div', { className: 'ed-ai', 'data-ed-ui': '', role: 'dialog', 'aria-label': 'AI assistant' }, [
       head,
       h('div', { className: 'ed-ai__body' }, [
-        h('details', { className: 'ed-ai-settings', open: !keyIn.value }, [
+        h('details', { className: 'ed-ai-settings', open: !keyIn.value && !serverKey(pid) }, [
           h('summary', { textContent: 'Model & key' }),
           h('label', { className: 'ed-field' }, [h('span', { textContent: 'AI provider' }), provSel]),
-          h('label', { className: 'ed-field' }, [h('span', { textContent: p.label + ' API key' }), keyIn,
-            h('small', { textContent: p.keyHelp + ' Stored encrypted in this browser only; sent to ' + p.label + ' and nowhere else.' })]),
+          serverKey(pid) ? h('p', { className: 'ed-note', textContent: 'Ready to use: the site already has access to ' + p.label + '.' }) : h('label', { className: 'ed-field' }, [h('span', { textContent: p.label + ' API key' }), keyIn,
+            h('small', { textContent: p.keyHelp + ' Stored encrypted in this browser; sent only to ' + p.label + (relayed(pid) ? ', through this site’s server, which does not keep it.' : '.') })]),
           h('label', { className: 'ed-field' }, [h('span', { textContent: 'Model' }), modelSel, modelCustom,
             h('small', { textContent: pid === 'openrouter'
               ? 'openrouter/free picks a free model automatically. Free models have strict rate limits.'
@@ -1994,7 +2596,7 @@
     if (mode) modeSel.value = mode;
     else if (t && t.hasAttribute('data-e-canvas')) modeSel.value = 'in';
     if (t) setTarget(t); else note.textContent = 'Pick a block on the page to work on.';
-    (keyIn.value ? promptIn : keyIn).focus();
+    (keyIn.value || serverKey(pid) ? promptIn : keyIn).focus();
   }
 
   // A new, empty page: this page's <head> and shared blocks (header, footer) around an empty canvas
@@ -2031,6 +2633,7 @@
     'body{padding-bottom:64px}',
     '.ed-bar{position:fixed;inset:auto 0 0 0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 12px;background:var(--ed-ink);color:#f4ead6;font:14px/1.3 system-ui,sans-serif;box-shadow:0 -4px 18px rgba(0,0,0,.25)}',
     '.ed-group{display:flex;gap:6px;align-items:center}.ed-end{margin-left:auto}',
+    '.ed-bar--slim{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.ed-bar--slim .ed-group{flex:none;flex-wrap:nowrap}.ed-bar--slim .ed-status{order:9;flex:none!important;max-width:240px;white-space:nowrap}.ed-bar--slim .ed-end{order:-1;margin-left:0}',
     '.ed-status{flex:1 1 180px;opacity:.85;min-width:0}',
     '.ed-btn{font:inherit;font-size:13px;padding:6px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}',
     '.ed-btn:hover:not(:disabled){background:rgba(255,255,255,.18)}.ed-btn:disabled{opacity:.45;cursor:default}',
@@ -2057,7 +2660,8 @@
     '@keyframes ed-flash{0%,100%{box-shadow:0 0 0 0 rgba(201,138,46,0)}20%,60%{box-shadow:0 0 0 6px rgba(201,138,46,.9)}}',
     '.ed-flash{animation:ed-flash 1.3s ease-in-out 2;border-radius:6px}',
     '.ed-on [data-audio],.ed-on [data-yt-id]{outline:2px dashed rgba(201,138,46,.8);outline-offset:2px;cursor:pointer}',
-    '.ed-item{position:absolute;z-index:2147483001;display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:8px;background:var(--ed-ink);box-shadow:0 2px 10px rgba(0,0,0,.3);font:13px system-ui,sans-serif;color:#f4ead6;max-width:calc(100vw - 8px)}',
+    '.ed-press .ed-frame *,.ed-press .ed-item{pointer-events:none!important}.ed-frame--low .ed-size--s{display:none}',
+    '.ed-item{position:fixed;z-index:2147483001;display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:8px;background:var(--ed-ink);box-shadow:0 2px 10px rgba(0,0,0,.3);font:13px system-ui,sans-serif;color:#f4ead6;max-width:calc(100vw - 8px)}',
     '.ed-item .ed-btn{padding:3px 8px}',
     '.ed-modal{border:0;border-radius:12px;padding:20px;width:min(560px,calc(100vw - 32px));background:var(--ed-paper);color:var(--ed-ink);font:15px/1.45 system-ui,sans-serif}',
     '.ed-modal::backdrop{background:rgba(20,15,10,.55)}.ed-modal h2{font:600 18px system-ui,sans-serif;margin:0 0 12px}',
@@ -2078,7 +2682,7 @@
     '.ed-field--check{grid-template-columns:1fr auto;align-items:center}',
     '.ed-placeholder{background:#fff4d6!important}',
     '.ed-note{font-size:13px;opacity:.75;margin:8px 0 12px}',
-    '.ed-drawer{position:fixed;top:0;right:0;bottom:56px;z-index:2147483002;width:min(460px,100vw);display:flex;flex-direction:column;background:var(--ed-paper);color:var(--ed-ink);font:14px/1.4 system-ui,sans-serif;box-shadow:-6px 0 24px rgba(0,0,0,.25)}',
+    '.ed-drawer{position:fixed;top:0;right:0;bottom:var(--ed-bar,56px);z-index:2147483002;width:min(460px,100vw);display:flex;flex-direction:column;background:var(--ed-paper);color:var(--ed-ink);font:14px/1.4 system-ui,sans-serif;box-shadow:-6px 0 24px rgba(0,0,0,.25)}',
     '.ed-drawer__head{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--ed-line)}',
     '.ed-drawer__head h2{font:600 16px system-ui,sans-serif;margin:0}',
     '.ed-drawer__body{overflow:auto;padding:12px 16px 40px}.ed-drawer h3{font:600 14px system-ui,sans-serif;margin:16px 0 8px}',
@@ -2089,6 +2693,23 @@
     '.ed-data details{border-left:2px solid var(--ed-line);padding-left:10px;margin:6px 0}',
     '.ed-data summary{cursor:pointer;font-weight:600;padding:4px 0}',
     '.ed-row{position:relative;padding-top:4px}.ed-row__tools{float:right;display:flex;gap:2px}.ed-row__tools .ed-btn{padding:1px 6px;font-size:12px}',
+    '.ed-frame{position:fixed;z-index:2147482500;pointer-events:none;outline:2px solid var(--ed-gold);outline-offset:1px;box-sizing:border-box}.ed-frame[hidden]{display:none}',
+    '.ed-size{position:absolute;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--ed-gold);box-sizing:border-box;pointer-events:auto;touch-action:none}.ed-size::after{content:"";position:absolute;inset:-8px}',
+    '.ed-size--e{right:-8px;top:calc(50% - 7px);cursor:ew-resize}.ed-size--s{bottom:-8px;left:calc(50% - 7px);cursor:ns-resize}.ed-size--se{right:-8px;bottom:-8px;cursor:nwse-resize}',
+    '.ed-grip{cursor:grab;touch-action:none}.ed-dragging,.ed-dragging *{cursor:grabbing!important;user-select:none!important}.ed-lifted{opacity:.4!important}',
+    '.ed-ghost{position:fixed;left:0;top:0;z-index:2147483600;pointer-events:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ed-ink);color:#f4ead6;font:13px system-ui,sans-serif}',
+    '.ed-drop{position:fixed;z-index:2147483500;pointer-events:none;background:var(--ed-gold);border-radius:3px}.ed-drop[hidden]{display:none}',
+    'dialog.ed-shown{position:fixed!important;inset:16px 16px 84px!important;margin:auto!important;max-height:calc(100vh - 110px)!important;overflow:auto!important;z-index:2147482000!important;opacity:1!important;transform:none!important;box-shadow:0 0 0 100vmax rgba(20,15,10,.55)}',
+    '.ed-lib{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ed-lib .ed-choice{cursor:grab;touch-action:none;min-height:44px;align-items:center}',
+    '.ed-layers,.ed-layers ul{list-style:none;margin:0;padding:0}.ed-layers ul{padding-left:16px;border-left:1px solid var(--ed-line)}.ed-layers summary{display:flex;cursor:pointer}.ed-layers summary::before{content:"▸";width:16px;padding-top:7px}.ed-layers details[open]>summary::before{content:"▾"}.ed-layers li>.ed-layer{margin-left:16px}',
+    '.ed-layer{flex:1;display:flex;justify-content:space-between;gap:8px;min-width:0;text-align:left;font:13px/1.4 system-ui,sans-serif;padding:6px 8px;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer}.ed-layer:hover{background:rgba(0,0,0,.07)}.ed-layer small{opacity:.7}',
+    '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
+    '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
+    '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
+    '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',
+    '.ed-swatches{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ed-swatches button[data-v],.ed-swatches input[type=color]{width:28px;height:28px;padding:0;border-radius:6px;border:1px solid var(--ed-line);cursor:pointer}.ed-swatches [aria-pressed=true]{outline:2px solid var(--ed-gold);outline-offset:2px}.ed-none{font:12px system-ui,sans-serif;padding:5px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}',
+    '.ed-device{position:fixed;inset:0;z-index:2147483640;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px;background:#2a2622;color:#f4ead6;font:14px system-ui,sans-serif}.ed-device p{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0}.ed-device iframe{flex:1;max-width:100%;border:0;border-radius:14px;background:#fff}',
+    '.ed-ov [hidden],.ed-item [hidden]{display:none!important}',
     '.ed-ai-run{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}',
     '.ed-ai-render{border:1px solid var(--ed-line);border-radius:8px;padding:10px;background:#fff;margin:6px 0 12px;max-height:260px;overflow:auto}',
     '.ed-ai{position:fixed;margin:0;padding:0;box-sizing:border-box;right:16px;bottom:72px;z-index:2147483002;width:min(440px,calc(100vw - 16px));max-height:calc(100vh - 90px);display:flex;flex-direction:column;background:var(--ed-paper);color:var(--ed-ink);font:14px/1.4 system-ui,sans-serif;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.35)}',
@@ -2106,7 +2727,7 @@
     '.ed-picking,.ed-picking *{cursor:crosshair!important}',
     '.ed-on [data-e-canvas]:empty{display:grid;place-items:center;min-height:55vh;margin:16px;border:2px dashed var(--ed-gold);border-radius:12px;cursor:pointer;background:rgba(255,236,190,.15)}',
     '.ed-on [data-e-canvas]:empty::before{content:"Empty canvas \\2014  click to build this page with AI or a starter kit";font:16px system-ui,sans-serif;color:#8a6420}',
-    '@media (max-width:700px){body{padding-bottom:170px}.ed-status{order:9;flex-basis:100%}.ed-end{margin-left:0}.ed-drawer{bottom:0}.ed-ai{left:8px;right:8px;bottom:8px;width:auto;max-height:70vh}}'
+    '@media (max-width:700px){body{padding-bottom:170px}.ed-status{order:9;flex-basis:100%}.ed-end{margin-left:0}.ed-drawer{top:auto;left:0;width:auto;height:52vh;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.25)}.ed-ai{left:8px;right:8px;bottom:8px;width:auto;max-height:70vh}}'
   ].join('\n');
   document.head.append(h('style', { 'data-ed-ui': '', textContent: css }));
 
