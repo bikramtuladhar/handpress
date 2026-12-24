@@ -7,13 +7,14 @@
  *   POST /api/logout
  *   GET  /api/me
  *   GET  /api/file?path=    a file as GitHub currently has it, with its blob sha
+ *   GET  /api/pages         the pages in the repository (with newPages on)
  *   GET  /api/ai?provider=  models of an AI provider; POST /api/ai asks one (see ai.js)
  *   /api/agent              the owner's coding agent (see agent.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
  */
-import { signSession, readSession, isAdmin, site, isEditable, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
+import { signSession, readSession, isAdmin, site, isEditable, isPage, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
 import { aiInfo, aiModels, aiAsk } from './ai.js';
 import { agent, isOwner } from './agent.js';
 
@@ -78,6 +79,11 @@ async function api(req, env, url) {
       throw e.status === 404 ? fail(404, `${inRepo(env, path)} is not in ${env.GITHUB_REPO}. If the site is in a folder, set SITE_DIR.`) : e;
     });
     return json({ path, sha: f.sha, content: decodeBase64Utf8(f.content) });
+  }
+
+  if (route === 'GET /api/pages') {                       // the site's top-level pages, with those made in the editor
+    const dir = await gh(env, `contents/${inRepo(env, '').replace(/\/$/, '')}?ref=${env.GITHUB_BRANCH}`);
+    return json({ pages: dir.filter(f => f.type === 'file' && isPage(f.name, cfg)).map(f => f.name) });
   }
 
   const aiKey = req.headers.get('x-ai-key') || '';

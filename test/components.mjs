@@ -24,6 +24,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
   await ctx.addCookies([{ name: 'sess', value: await signSession('admin@example.com', 'testsecret'), url: B }, { name: 'ed', value: '1', url: B }]);
+  await ctx.addInitScript(() => localStorage.setItem('ed-compact', '1'));
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', d => d.accept());

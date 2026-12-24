@@ -40,10 +40,13 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 
 | | |
 |---|---|
+| **Workspace** | On a wide screen the page sits in the middle as a canvas: pages, layers and blocks on the left, the selected block's properties on the right, tools on top (text **T**, image **I**, box **B**, section **S**, form **F**), zoom and phone / tablet / desktop widths. Under 900 px, or where the site forbids frames, the same tools sit in one bar at the bottom. |
 | **Text** | Click and type. Bold, italic, links (address, text, new tab). Colour, size and font for selected words or a whole block. Pasted text arrives plain. |
-| **Blocks** | Click anything to select it. A small toolbar duplicates, moves, deletes, copies, links or styles it; Esc selects the block around it. Drag it to a new place, or drag its handles to resize it. **+ Add** puts in ready-made text, media, cards and whole sections, or anything copied from any page. |
+| **Blocks** | Click anything to select it. A small toolbar duplicates, moves, deletes, copies, links or styles it; Esc selects the block around it. Drag it to a new place, or drag its handles to resize it. **+ Add** puts in ready-made text, media, cards and whole sections, or anything copied from any page. Set a block to *Moves freely* to place it anywhere, nudge it with the arrow keys, turn it or change what lies on top. |
+| **Sections** | Point between two sections and press **+** to add one: empty, in columns, or ready-made. |
+| **Forms** | A contact, sign-up or request form, or an empty one. Add, reorder and require fields; choose the kind of answer and its choices; set what visitors read after sending. Needs somewhere to send to, see [Forms](#forms). |
 | **Design** | A side panel for the selected block: text, size, space, colours (your own CSS variables first), corners, shadow, layout and background image. In the **Phone** and **Tablet** views you edit the page at that width, and a style can apply to phones only. |
-| **Layers** | The page as a list of sections and blocks, to find and select what is hard to click, or to open pop-ups and hidden parts for editing. |
+| **Layers** | The page as a list of sections and blocks, to find and select what is hard to click, or to open pop-ups and hidden parts for editing. Drag to move, double-click to rename, the eye hides, right-click for more. |
 | **Drafts** | Unsaved edits are kept in the browser through Preview, page changes and reloads, with a counter. Undo / Redo. One Save commits every edited page. |
 | **Drop-downs** | Click a `<select>` to edit its options (label and value). |
 | **Images** | Click to replace (resized in the browser first) and edit the alt text. |
@@ -53,9 +56,9 @@ Handpress keeps the HTML as the source of truth and teaches the browser to edit 
 | **Page settings** | Title, meta description, and the text shown when the page is shared. |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
 | **Guide** | Tips for each page, with a *Show me* button; opens by itself the first time a page is edited. |
-| **AI assistant** | One panel you can drag anywhere. Pick any block on the page (a heading, a card, a whole section, the empty canvas) and tell it what to do: **rewrite** the words in place (layout and keys kept), **redesign** it (layout may change), **build** new content inside it, or **add** a block after it. Every result shows as a preview *and* as HTML you can edit by hand before Apply, and **Edit HTML** opens any block's own HTML. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Choose [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. AI edits undo, draft and Save like any typed change. |
+| **AI assistant** | One panel you can drag anywhere. Pick any block on the page (a heading, a card, a whole section, the empty canvas) and tell it what to do: **rewrite** the words in place (layout and keys kept), **redesign** it (layout may change), **build** new content inside it, or **add** a block after it. With a block selected, the side panel asks AI for exactly that much: **fill** an empty box or section, change **only this** block's look, or **everything inside** it. Every result shows as a preview *and* as HTML you can edit by hand before Apply, and **Edit HTML** opens any block's own HTML. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Choose [opencode](https://opencode.ai), [OpenRouter](https://openrouter.ai), Cloudflare Workers AI, Claude, Gemini, OpenAI or Groq, free models first where the provider says which are free. Use a key the site holds as a secret, or your own, stored encrypted in the browser. AI edits undo, draft and Save like any typed change. |
 | **Agent** | For the site's owner: describe a bigger change and [Claude Code](https://code.claude.com) makes it in the repository's files, in a GitHub job on the owner's own Claude subscription. The panel shows progress, a preview link and the changed files; nothing is live until **Publish**. See [The agent](#the-agent). |
-| **New pages** | With `newPages` on, **New page** makes an empty page (your head, header and footer around a blank canvas): click the canvas and build it section by section with AI, or start from a **starter kit** (landing page, studio / portfolio, the bakery example) as is or adapted by the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
+| **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas): click the canvas and build it section by section with AI, or start from a **starter kit** (landing page, studio / portfolio, the bakery example) as is or adapted by the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
 
 ![Duplicating and reordering list items](docs/images/lists.png)
 ![The site data panel](docs/images/site-data.png)
@@ -137,6 +140,27 @@ page.
 Copies changed by hand drift. `npx handpress components "public/*.html"` lists each component
 and its copies and exits 1 when they differ (a CI check); `--sync --from public/index.html` makes
 every copy like the one in that page.
+
+## Forms
+
+Handpress makes the form; your site receives it, so the form tools show only when you say how. Set
+`forms` in `window.EDITOR_HOOKS`, with your own classes and markup (all optional):
+
+```js
+window.EDITOR_HOOKS = {
+  forms: {
+    classes: { form: 'form', field: 'field', label: 'label', input: 'input', textarea: 'textarea' },
+    style: 'display:grid;gap:24px',                                   // on the <form>
+    button: '<button class="btn" type="submit" data-e="t0">{send}</button>',
+    section: '<section data-e="i0"><h2 data-e="t0">{title}</h2>{form}</section>'
+  },
+  newPage: (doc, file, copy) => {}                                    // adjust a page before it is created
+};
+```
+
+Each form is a plain `<form data-form="Its name" data-thanks="Text after sending" action="/api/form">`,
+and each question in it has `data-field`. Collect them in your site's script and send them to your
+handler, ignoring anything with the hidden `company` field filled in: only bots do that.
 
 ## Generated pages
 
@@ -230,6 +254,7 @@ npm run example     # the sample bakery site on wrangler dev
 npm run demo:build  # regenerate demo/ from the example
 ```
 
+`npm run test:workspace` covers the wide-screen workspace, `npm run test:components` shared blocks.
 `npm run test:browser` drives the example in a real browser — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks

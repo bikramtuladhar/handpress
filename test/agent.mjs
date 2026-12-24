@@ -14,6 +14,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const as = async email => {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
   await ctx.addCookies([{ name: 'sess', value: await signSession(email, 'testsecret'), url: BASE }, { name: 'ed', value: '1', url: BASE }]);
+  await ctx.addInitScript(() => localStorage.setItem('ed-compact', '1'));
   const page = await ctx.newPage();
   await page.addInitScript(() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms >= 4000 && ms <= 5000 ? 400 : ms, ...a); });   // ask 10 times as often
   page.setDefaultTimeout(20000);

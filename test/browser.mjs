@@ -1,5 +1,5 @@
 /**
- * Drives the example site in a real browser: edit text, edit a shared block, duplicate a
+ * The compact editor (small screens; workspace.mjs covers the wide one). Drives the example site in a real browser: edit text, edit a shared block, duplicate a
  * list item, undo / redo, reload (the draft survives), edit the data file, save, and check
  * what was committed. Then the AI panel with OpenRouter and the relay mocked: settings and the
  * encrypted key, generate, hand-edited HTML, sanitize, undo, dragging the panel, picking a block on
@@ -20,9 +20,10 @@ const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'exam
 const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 await ctx.addCookies([{ name: 'sess', value: await signSession('admin@example.com', 'testsecret'), url: B }, { name: 'ed', value: '1', url: B }]);
+await ctx.addInitScript(() => localStorage.setItem('ed-compact', '1'));
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message));
-let promptText = ''; page.on('dialog', d => d.accept(d.type() === 'prompt' ? promptText : undefined));
+page.on('dialog', d => d.accept());
 await page.goto(B + '/');
 const ready = () => page.waitForFunction(() => /Click any text|unsaved edit/.test(document.querySelector('.ed-status')?.textContent || ''), null, { timeout: 20000 });
 const saveLabel = () => page.locator('.ed-bar button', { hasText: /^Save/ }).textContent();
@@ -253,9 +254,10 @@ console.log('opencode through the relay ok');
 
 // A new page from a blank canvas (EDITOR.newPages): created, opened, built with AI, saved.
 fs.rmSync(SITE + 'canvas-test.html', { force: true });
-promptText = 'Canvas test';
 const opened = page.waitForURL(/\/canvas-test/, { timeout: 60000 });
 await page.locator('.ed-bar button', { hasText: 'New page' }).click();
+await page.locator('.ed-modal input').fill('Canvas test');
+await page.locator('.ed-modal button', { hasText: 'Apply' }).click();
 await opened; await ready();
 assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /<main data-e="i1" data-e-list="" data-e-canvas=""><\/main>/, 'blank canvas committed');
 assert.equal(await page.locator('footer').count(), 1, 'shared footer came along');

@@ -9,13 +9,14 @@ const sha = buf => crypto.createHash('sha1').update(buf).digest('hex');
 const blobs = {}; const trees = {}; const commits = { c0: { tree: 't0' } }; let head = 'c0';
 let run = null; const drafts = new Set();
 const log = l => fs.appendFileSync(process.env.MOCK_LOG || '/tmp/mock-github.log', l + '\n');
-const files = () => { const out = {}; const walk = d => fs.readdirSync(ROOT + d, { withFileTypes: true }).forEach(e => { const p = d + e.name; e.isDirectory() ? walk(p + '/') : out[p] = sha(fs.readFileSync(ROOT + p)); }); walk(''); return out; };
+const files = () => { const out = {}; const walk = d => fs.readdirSync(ROOT + d, { withFileTypes: true }).filter(e => e.name !== 'node_modules' && e.name[0] !== '.').forEach(e => { const p = d + e.name; e.isDirectory() ? walk(p + '/') : out[p] = sha(fs.readFileSync(ROOT + p)); }); walk(''); return out; };
 http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c; body = body ? JSON.parse(body) : null;
   const p = new URL(req.url, 'http://x').pathname.replace(/^\/repos\/[^/]+\/[^/]+\//, '');
   const send = (s, d) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(d)); };
   if (req.method === 'GET' && p.startsWith('contents/')) {
     const f = decodeURIComponent(p.slice(9)); if (!fs.existsSync(ROOT + f)) return send(404, {});
+    if (fs.statSync(ROOT + f).isDirectory()) return send(200, fs.readdirSync(ROOT + f, { withFileTypes: true }).map(e => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file' })));
     const buf = fs.readFileSync(ROOT + f); return send(200, { sha: sha(buf), content: buf.toString('base64') });
   }
   if (req.method === 'GET' && p.startsWith('git/ref/heads/agent/')) return send(200, { object: { sha: 'd' + run.run } });

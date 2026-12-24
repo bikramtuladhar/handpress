@@ -202,4 +202,9 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
   const html = fs.readFileSync(f, 'utf8');
   assert.equal(annotate(html, { globals: ['header', 'footer'] }), html, `${f}: run npm run keys`);
 }
+{ // a folder of generated pages, new ones included, but never outside it
+  const { isPage } = await import('./src/lib.js'), cfg = { pages: ['index.html'], textPages: ['ne/*'], newPages: true };
+  for (const [f, want] of [['ne/tour.html', true], ['ne/../admin.html', false], ['ne/a/b.html', false], ['fr/tour.html', false], ['tour.html', true], ['admin.html', false]]) assert.equal(isPage(f, cfg), want, f);
+  assert.equal(isPage('ne/tour.html', { ...cfg, newPages: false }), false);
+}
 console.log('ok');

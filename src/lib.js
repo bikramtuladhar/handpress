@@ -42,7 +42,9 @@ export const site = (cfg = {}) => ({
 
 // newPages: true lets editors create top-level pages (name.html) from the editor's "New page".
 export const isNewPageName = p => /^[a-z0-9][a-z0-9-]{0,60}\.html$/.test(p) && p !== 'admin.html';
-export const isPage = (p, cfg) => site(cfg).pages.includes(p) || (!!cfg?.newPages && isNewPageName(p));
+// textPages: ['ne/*'] covers the generated translations of pages made later, too.
+const inTextFolder = (p, cfg) => site(cfg).textPages.some(t => t.endsWith('/*') && p.startsWith(t.slice(0, -1)) && isNewPageName(p.slice(t.length - 1)));
+export const isPage = (p, cfg) => site(cfg).pages.includes(p) || (!!cfg?.newPages && (isNewPageName(p) || inTextFolder(p, cfg)));
 export const isData = (p, cfg) => Object.keys(site(cfg).dataFiles).includes(p);
 export const isEditable = (p, cfg) => isPage(p, cfg) || isData(p, cfg);
 export const isUpload = (p, cfg) =>

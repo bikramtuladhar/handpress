@@ -23,7 +23,8 @@
 
   var TEXT_ONLY = false;   // this page is generated (a translation): words can change, structure cannot
   var PAGES = [];          // from /api/config (plus pages made here, with newPages on)
-  var CFG_PAGES = [], NEW_PAGES = false;
+  var CFG_PAGES = [], NEW_PAGES = false, TEXT_PAGES = [];
+  function isTextPage(p) { return TEXT_PAGES.some(function (t) { return t === p || (/\/\*$/.test(t) && p.indexOf(t.slice(0, -1)) === 0); }); }
   var DATA_FILES = {};     // from /api/config: { 'path/to/data.js': 'label shown in the panel' }
   var GLOBAL_BLOCKS = [];  // selectors of blocks shared by every page (header, footer, …)
   var UPLOAD_DIR = 'uploads';
@@ -58,6 +59,11 @@
   var editing = false, busy = false, syncTimer = 0;
   var draft = readDraft();                    // { seq, pages: {page: [op]}, global: [op], comps: [op], data: {path: {obj, sha, prefix, n}},
                                               //   redo: [{op, page} | {data…}], hist: [{file, seq, before, sha, prefix}] (data undo) }
+
+  // In the workspace (see openShell) this copy runs inside the page's frame and draws its panels in the window around it.
+  var shell = null;
+  try { if (window.name === 'ed-canvas' && parent !== window) shell = parent.edShell || null; } catch (e) { /* framed by another site */ }
+  var UI = shell ? parent.document : document;
 
   var $ = function (s, c) { return (c || document).querySelector(s); };
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
@@ -195,11 +201,12 @@
       var prev = list[list.length - 1];
       i = prev && prev.id === op.id && op.at - prev.at < 1200 ? list.length - 1 : -1;
     }
-    if (i >= 0) list.splice(i, 1);                     // text edits: only the latest version of a block is kept
+    if (i >= 0) list.splice(i, 1);
     list.push(op);
     draft.redo = [];
     writeDraft();
     refreshBar();
+    soonLayers();
   }
 
   // op.t: text | attr | link | img | after | in | replace | move | del | head | select. Returns false if its target is gone.
@@ -350,6 +357,411 @@
     });
   }
 
+  /* ---------------------------------------------------------- workspace */
+  // On a wide screen the editor is a workspace, laid out like a design tool: the page sits in a frame in
+  // the middle (at a real desktop, tablet or phone width, scaled to fit), pages, layers and blocks are on
+  // the left, and the properties of the selection on the right. Two copies of this file run: the one in
+  // the window only builds the frame around the page (openShell); the one inside the page's frame is the
+  // editor, and draws its panels into the window. On small screens, or where a site forbids being framed,
+  // the editor runs in the page itself, with one bar at the bottom.
+  var DEVICES = { desktop: 0, tablet: 820, phone: 390 };
+  function openShell() {
+    var root = document.documentElement, S = window.edShell = { device: 'desktop', zoom: 0, z: 1, tab: 'layers', open: {} };
+    var frame = S.frame = h('iframe', { title: 'The page you are editing', src: location.pathname + location.search + location.hash });
+    frame.name = 'ed-canvas';
+    S.board = h('div', { className: 'ed-board' }, [frame]);
+    S.root = h('div', { className: 'ed-shell ed-wait', 'data-ed-ui': '' }, [
+      S.top = h('div', { className: 'ed-top' }, [h('span', { className: 'ed-status', textContent: 'Loading…' })]),
+      S.left = h('div', { className: 'ed-side ed-left' }),
+      S.stage = h('div', { className: 'ed-stage' }, [S.board]),
+      S.right = h('div', { className: 'ed-side ed-right' })
+    ]);
+    S.layout = function () {
+      var bare = S.root.classList.contains('ed-previewing') && S.device === 'desktop', pad = bare ? 0 : 20;
+      var aw = S.stage.clientWidth - pad * 2, ah = S.stage.clientHeight - pad * 2;
+      if (aw < 50 || ah < 50) return;
+      var w = DEVICES[S.device] || (bare ? aw : Math.max(1280, aw));
+      var z = S.z = bare ? 1 : S.zoom || Math.min(1, aw / w), tall = ah / z;
+      if (S.device === 'phone') tall = Math.min(tall, 844); else if (S.device === 'tablet') tall = Math.min(tall, 1180);
+      frame.style.cssText = 'width:' + w + 'px;height:' + tall + 'px;transform:scale(' + z + ')';
+      S.board.style.cssText = 'width:' + w * z + 'px;height:' + tall * z + 'px';
+      S.stage.style.padding = pad + 'px';
+      try { frame.contentDocument.documentElement.style.setProperty('--ed-z', 1 / z); } catch (e) { /* not there yet */ }
+      if (S.onLayout) S.onLayout();
+    };
+    frame.addEventListener('load', function () {
+      var at = null;
+      try { at = frame.contentDocument && frame.contentWindow.location; } catch (e) { /* another site, or refused */ }
+      if (!at || at.protocol === 'about:') {               // the site forbids frames (X-Frame-Options, CSP): edit in the page
+        S.root.remove(); delete window.edShell;
+        root.classList.remove('ed-shell-on');
+        return boot();
+      }
+      history.replaceState(history.state, '', at.pathname + at.search + at.hash);   // a reload comes back to this page
+      document.title = frame.contentDocument.title;
+      S.layout();
+    });
+    // The page's own copy handles every key, wherever the focus is.
+    addEventListener('keydown', function (e) {
+      var mod = e.metaKey || e.ctrlKey, w = frame.contentWindow;
+      if (e.key === 'Escape') closeMenu();
+      if (e.target.closest('input, textarea, select, dialog, .ed-ai, .ed-menu') && !(mod && e.key === 's')) return;
+      if (w && w.edKey) w.edKey(e);
+    }, true);
+    addEventListener('pointerdown', function (e) { if (!e.target.closest('.ed-menu')) closeMenu(); }, true);
+    S.stage.addEventListener('pointerdown', function (e) { if (e.target === S.stage && S.clear) S.clear(); });
+    S.stage.addEventListener('wheel', S.wheel = function (e) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      S.setZoom(Math.max(.25, Math.min(2, S.z * Math.exp(-e.deltaY / 300))));
+    }, { passive: false });
+    S.setZoom = function (z) { S.zoom = z; S.layout(); };
+    S.setDevice = function (d) { S.device = d; S.zoom = 0; S.layout(); };
+    root.classList.add('ed-shell-on');
+    document.body.append(S.root);
+    new ResizeObserver(S.layout).observe(S.stage);
+  }
+  async function start() {
+    var bar = false;
+    try { bar = !!localStorage.getItem('ed-compact'); } catch (e) { /* storage off */ }   // set it to keep the one-bar layout on a wide screen
+    if (shell || bar || parent !== window || innerWidth < 900) return boot();
+    try { await api('config'); } catch (e) { return; }      // not an editable site, or the API is not reachable
+    openShell();
+  }
+
+  /* Icons: 16 × 16 strokes. */
+  var ICONS = {
+    menu: 'M3 4.5h10M3 8h10M3 11.5h10', select: 'M4 2.5l8.5 5-3.8 1-1.9 3.6z', text: 'M3.5 4.5v-1h9v1M8 3.5v9M6.3 12.5h3.4',
+    image: 'M2.5 3h11v10h-11zM2.8 11l3.2-3.4 2.4 2.3 1.8-1.7 3 2.8M10.4 5.6v.1', box: 'M5 2v12M11 2v12M2 5h12M2 11h12',
+    section: 'M2.5 5.5h11v5h-11zM4 2.5h8M4 13.5h8', form: 'M2.5 2.5h11v3h-11zM2.5 7.5h11v3h-11zM2.5 13h5', plus: 'M8 3v10M3 8h10',
+    desktop: 'M2 3h12v8H2zM6 13.5h4', tablet: 'M3.5 2h9v12h-9zM7.5 12h1', phone: 'M5 2h6v12H5zM7.5 12h1',
+    undo: 'M6 3L3 6l3 3M3 6h6.5a3.5 3.5 0 010 7H7', redo: 'M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 000 7H9', spark: 'M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z',
+    caret: 'M6 4l4 4-4 4', eye: 'M1.8 8S4 4 8 4s6.2 4 6.2 4S12 12 8 12 1.8 8 1.8 8zM8 6.6a1.4 1.4 0 100 2.8 1.4 1.4 0 000-2.8z', off: 'M2.5 2.5l11 11M6 4.3A6 6 0 018 4c4 0 6.2 4 6.2 4a11 11 0 01-1.6 2M4 5.4A11 11 0 001.8 8S4 12 8 12c.8 0 1.5-.2 2.2-.4',
+    link: 'M7 9a2.5 2.5 0 003.6 0l2-2A2.5 2.5 0 009 3.400l-.8.8M9 7a2.500 2.500 0 00-3.600 0l-2 2A2.500 2.500 0 007 12.600l.8-.8', go: 'M6 3.500h6.500V10M12.500 3.500l-8 8', up: 'M8 13V3M4 7l4-4 4 4', down: 'M8 3v10M4 9l4 4 4-4',
+    parent: 'M3 13h5.500V4M5 7l3.500-3.500L12 7', copy: 'M5.500 5.500h8v8h-8zM3 10.500h-.500v-8h8V3', trash: 'M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.5 9h6l.5-9', list: 'M6 4h7.500M6 8h7.500M6 12h7.500M2.800 4h.1M2.800 8h.1M2.800 12h.1', page: 'M4 2h5.500L12.500 5v9H4zM9.500 2v3h3', dots: 'M3.500 8h.1M8 8h.1M12.500 8h.1'
+  };
+  function ico(name) { return h('span', { className: 'ed-i', 'aria-hidden': 'true', innerHTML: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="' + ICONS[name] + '"/></svg>' }); }
+  function itool(icon, label, title, fn, keepFocus) {       // an icon button; its name is there for screen readers
+    var b = tool('', title, fn, keepFocus);
+    b.classList.add('ed-btn--i');
+    b.append(ico(icon), h('span', { className: 'ed-vh', textContent: label }));
+    return b;
+  }
+
+  /* A small menu at a point: [label, what it does, shortcut] rows, null for a line. */
+  function closeMenu() { $$('.ed-menu', UI).forEach(function (n) { n.remove(); }); }
+  function menu(x, y, rows) {
+    closeMenu();
+    var m = h('div', { className: 'ed-menu', role: 'menu', 'data-ed-ui': '' }, rows.filter(function (r) { return r !== false; }).map(function (r) {
+      return r ? h('button', { type: 'button', role: 'menuitem', on: { click: function () { closeMenu(); r[1](); } } }, [h('span', { textContent: r[0] }), r[2] && h('small', { textContent: r[2] })]) : h('hr');
+    }));
+    UI.body.append(m);
+    var W = UI.defaultView;
+    m.style.left = Math.max(4, Math.min(x, W.innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = Math.max(4, Math.min(y, W.innerHeight - m.offsetHeight - 4)) + 'px';
+    $('button', m).focus({ preventScroll: true });
+  }
+  function toUI(x, y) {                                 // a point in the page → the same point in the window
+    if (!shell) return [x, y];
+    var r = shell.frame.getBoundingClientRect();
+    return [r.left + x * shell.z, r.top + y * shell.z];
+  }
+  function blockMenu(el, x, y) {
+    if (!el || !srcEl(keyOf(el))) return;
+    select(el, true);
+    var K = /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl ', up = el.parentElement.closest('[data-e]'), text = kindOf(keyOf(el)) === 't';
+    if (TEXT_ONLY) return;
+    menu(x, y, [
+      ['Copy', function () { clip(el, 'Copied'); refreshBar('Copied.'); }, K + 'C'],
+      clips()[0] ? ['Paste after', function () { select(insertAfter(el, clips()[0].html), true); }, K + 'V'] : false,
+      ['Duplicate', function () { dup(el); select(current, true); }, K + 'D'],
+      null,
+      up && srcEl(keyOf(up)) ? ['Select what’s around it', function () { select(up, true); }, 'Esc'] : false,
+      ['Move up', function () { move(el, -1); }, 'Alt ↑'],
+      ['Move down', function () { move(el, 1); }, 'Alt ↓'],
+      ['Add a section below', function () { openSections(sectionSpot(el)); }],
+      null,
+      text ? false : ['Wrap in a box', function () { wrap(el); }],
+      ['Hide', function () { setStyle(el, { display: 'none' }); refreshBar('Hidden. Its eye in Layers shows it again.'); }],
+      ['Change with AI', function () { openAi(el); }],
+      ['Edit HTML', function () { openAi(el); }],
+      null,
+      ['Delete', function () { del(el); }, '⌫']
+    ]);
+  }
+  function wrap(el) {
+    if (!fits({ html: '<div>' }, el, 'after')) return refreshBar('This can’t go in a box of its own.');
+    var html = srcEl(keyOf(el)).outerHTML;
+    select(insertAt(el, '<div data-e="i0" data-e-box="">' + html + '</div>', 'replace'), true);
+  }
+
+  /* The window's toolbar, drawn by the copy in the page. */
+  var toolBtns = {}, pageBtn = null;
+  function buildTop() {
+    function pick(name, icon, label, title, fn) { return toolBtns[name] = itool(icon, label, title, fn); }
+    function dev(d, label, title) {
+      return h('button', { type: 'button', className: 'ed-btn ed-btn--i', title: title, 'aria-pressed': String(shell.device === d), on: { click: function () {
+        $$('.ed-devices button', bar).forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+        this.setAttribute('aria-pressed', 'true');
+        syncUnits(); shell.setDevice(d);
+        setTimeout(function () { zoomer.value = 0; if (panel) openDesign(); if (d === 'phone' && !TEXT_ONLY) refreshBar('Phone view: style changes made here apply to phones only.'); }, 60);
+      } } }, [ico(d), h('span', { className: 'ed-vh', textContent: label })]);
+    }
+    var zoomer = h('select', { className: 'ed-select', title: 'Zoom (Ctrl/⌘ + scroll)', on: { change: function () { shell.setZoom(+this.value); } } },
+      [[0, 'Fit'], [.5, '50%'], [.75, '75%'], [1, '100%'], [1.5, '150%']].map(function (o) { return h('option', { value: o[0], textContent: o[1], selected: shell.zoom === o[0] }); }));
+    var menuBtn = itool('menu', 'Menu', 'Page settings, site data, guide and more', function () {
+      var r = menuBtn.getBoundingClientRect();
+      menu(r.left, r.bottom + 6, [
+        ['Page settings', openPagePanel],
+        Object.keys(DATA_FILES).length ? ['Site data', function () { openDataPanel(); }] : false,
+        NEW_PAGES ? ['New page', newPage] : false,
+        null,
+        ['Guide', openGuide],
+        ['Hide or show the panels', function () { shell.root.classList.toggle('ed-focus'); }, '\\'],
+        null,
+        ['Discard all unsaved edits', discard],
+        ['Sign out', signOut]
+      ]);
+    });
+    menuBtn.classList.add('ed-keep');
+    pageBtn = h('button', { type: 'button', className: 'ed-btn ed-pagename ed-keep', title: 'Pages', on: { click: function () { leftTab('pages'); } } }, [h('strong', { textContent: pageLabel(PAGE) })]);
+    bar = h('div', { className: 'ed-bar ed-bar--top' }, [
+      h('span', { className: 'ed-group ed-start' }, [menuBtn, pageBtn, status]),
+      h('span', { className: 'ed-group ed-tools', role: 'toolbar', 'aria-label': 'Tools' }, TEXT_ONLY ? [] : [
+        pick('select', 'select', 'Select', 'Select and move (V)', function () { arm(null); }),
+        pick('text', 'text', 'Text', 'Text: then click where it should go (T)', function () { arm('text'); }),
+        pick('image', 'image', 'Picture', 'Picture: then click where it should go (I)', function () { arm('image'); }),
+        pick('box', 'box', 'Box', 'Box: an empty container to fill (B)', function () { arm('box'); }),
+        pick('section', 'section', 'Section', 'Add a new section (S)', function () { openSections(sectionSpot()); }),
+        FORMS && pick('form', 'form', 'Form', 'Add a new form (F)', function () { openSections(sectionSpot(), 'Forms'); }),
+        pick('more', 'plus', 'More blocks', 'All blocks: cards, videos, buttons, lists… (A)', function () { leftTab('add'); })
+      ]),
+      h('span', { className: 'ed-group ed-devices', role: 'group', 'aria-label': 'Screen size' }, [
+        dev('desktop', 'Desktop', 'Desktop'), dev('tablet', 'Tablet', 'Tablet, 820 px'), dev('phone', 'Phone', 'Phone, 390 px. Style changes made here apply to phones only')]),
+      zoomer,
+      h('span', { className: 'ed-group ed-end' }, [undoBtn, redoBtn,
+        itool('spark', 'AI', 'Write, redesign or build with AI', function () { openAi(); }), agentBtn, editBtn, saveBtn])
+    ]);
+    shell.top.replaceChildren(bar);
+    shell.onLayout = function () { drawFrame(); if (current && !itemBar.hidden) showItemBar(current); };
+    shell.clear = function () { syncUnits(); unselect(); };
+    window.edKey = function (e) { onKey(e, true); };
+    addEventListener('wheel', shell.wheel, { passive: false });
+    addEventListener('pagehide', function () { shell.root.classList.add('ed-wait'); shell.onLayout = null; });
+    arm(null);
+  }
+  function pageLabel(p) {
+    var parts = p.replace(/\.html$/, '').split('/'), n = parts.pop().replace(/-/g, ' ');
+    return parts.concat(n === 'index' ? 'Home' : n.charAt(0).toUpperCase() + n.slice(1)).join(' / ');
+  }
+
+  /* Left: pages, layers, blocks */
+  function leftTab(name) {
+    if (!shell) return;
+    if (name) { shell.tab = name; shell.root.classList.remove('ed-focus'); }
+    if (TEXT_ONLY && shell.tab === 'add') shell.tab = 'layers';
+    var was = $('.ed-side__body', shell.left), top = !name && was ? was.scrollTop : 0;
+    var tabs = [['pages', 'Pages'], ['layers', 'Layers'], ['add', 'Add']].filter(function (t) { return !(TEXT_ONLY && t[0] === 'add'); });
+    var body = h('div', { className: 'ed-side__body' }, { pages: pagesView, layers: layersView, add: libraryView }[shell.tab]());
+    shell.left.replaceChildren(h('div', { className: 'ed-tabs', role: 'tablist' }, tabs.map(function (t) {
+      return h('button', { type: 'button', role: 'tab', textContent: t[1], 'aria-selected': String(shell.tab === t[0]), on: { click: function () { leftTab(t[0]); } } });
+    })), body);
+    drawLayers();
+    body.scrollTop = top;
+  }
+  function pagesView() {
+    function row(p) {
+      var n = (draft.pages[p] || []).length;
+      return h('button', { type: 'button', className: 'ed-pagerow', 'aria-current': String(p === PAGE), title: servedUrl(p), on: { click: function () { if (p !== PAGE) go(servedUrl(p)); } } },
+        [ico('page'), h('span', { textContent: pageLabel(p) }), n ? h('small', { textContent: n + ' unsaved' }) : null]);
+    }
+    var own = PAGES.filter(function (p) { return !isTextPage(p); }), tr = PAGES.filter(isTextPage);
+    return [
+      NEW_PAGES && h('p', {}, [h('button', { type: 'button', className: 'ed-btn ed-wide', textContent: '+ New page', on: { click: newPage } })]),
+      h('div', {}, own.map(row)),
+      tr.length ? h('h3', { textContent: 'Translations (words only)' }) : null,
+      h('div', {}, tr.map(row))
+    ];
+  }
+
+  /* Tools: pick one, then click where it goes. */
+  var armed = null, armLine = null;
+  function fromLibrary(re, fallback) { var b = LIBRARY.filter(function (x) { return re.test(x[2]); })[0]; return b ? b[2] : fallback; }
+  function arm(name) {
+    if (TEXT_ONLY) name = null;
+    armed = !name ? null : name === 'text' ? { name: name, label: 'Text', html: fromLibrary(/^\s*<p[\s>](?!.*class="lbl")/, '<p data-e="t0">New paragraph. Click to write.</p>') }
+      : name === 'image' ? { name: name, label: 'Picture', html: fromLibrary(/^\s*<img/, '<img src="' + PIC + '" alt="" width="800" height="500" style="max-width:100%;height:auto" data-e="m0">') }
+        : { name: name, label: 'Box', html: '<div data-e="i0" data-e-box=""></div>' };
+    Object.keys(toolBtns).forEach(function (k) { toolBtns[k].setAttribute('aria-pressed', String(k === (name || 'select'))); });
+    document.documentElement.classList.toggle('ed-arming', !!armed);
+    if (armLine) { armLine.remove(); armLine = null; }
+    if (armed) { unselect(); refreshBar(armed.label + ': click where it should go. Esc cancels.'); } else if (bar) refreshBar();
+  }
+  function armMove(e) {
+    if (!armed) return;
+    if (!armLine) { armLine = h('div', { className: 'ed-drop', 'data-ed-ui': '', hidden: true }); document.body.append(armLine); }
+    showDrop(armLine, dropAt(armed, e.clientX, e.clientY));
+  }
+  function armClick(e) {                                // true when the click placed something
+    if (!armed) return false;
+    var what = armed, at = dropAt(what, e.clientX, e.clientY);
+    arm(null);
+    if (!at) { refreshBar('Nothing can go there. Try inside a section.'); return true; }
+    try {
+      var el = insertAt(at.ref, what.html, at.how);
+      select(el, true);
+      if (what.name === 'text') { el.focus(); getSelection().selectAllChildren(el); }
+      if (what.name === 'image') openImage(el);
+    } catch (err) { alert(err.message); }
+    return true;
+  }
+  function showDrop(line, at) {
+    line.hidden = !at;
+    if (!at) return;
+    var r = at.ref.getBoundingClientRect(), t = 4 * (shell ? 1 / shell.z : 1);
+    line.classList.toggle('ed-drop--in', at.how === 'in');
+    line.style.cssText = at.how === 'in' ? 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px'
+      : at.across ? 'left:' + ((at.how === 'before' ? r.left : r.right) - t / 2) + 'px;top:' + r.top + 'px;width:' + t + 'px;height:' + r.height + 'px'
+        : 'left:' + r.left + 'px;top:' + ((at.how === 'before' ? r.top : r.bottom) - t / 2) + 'px;width:' + r.width + 'px;height:' + t + 'px';
+  }
+
+  /* New sections: between any two, or at the end. */
+  function topSections() {
+    var main = $('main') || document.body;
+    return Array.prototype.filter.call(main.children, function (n) { return n.hasAttribute('data-e') && srcEl(keyOf(n)) && n.getBoundingClientRect().height && !n.hasAttribute('data-ed-ui'); });
+  }
+  function sectionSpot(el) {                            // after the section of el, of the selection, or the one in view
+    var all = topSections(), t = el || pinned;
+    var main = $('main[data-e]');
+    if (!all.length) return main && srcEl(keyOf(main)) ? { ref: main, how: 'in' } : null;
+    var s = t && all.filter(function (n) { return n.contains(t); })[0] ||
+      all.filter(function (n) { var r = n.getBoundingClientRect(); return r.top < innerHeight / 2 && r.bottom >= innerHeight / 2; })[0] || all[all.length - 1];
+    return { ref: s, how: 'after' };
+  }
+  function openSections(at, only) {
+    if (TEXT_ONLY || !src) return;
+    if (!at) return alert('This page has no place for a new section.');
+    var items = LIBRARY.filter(function (b) { return /^\s*<section/i.test(b[2]) && (!only || b[0] === only); });
+    var d = modal(only === 'Forms' ? 'Add a form' : 'Add a section', [
+      h('p', { className: 'ed-note', textContent: only === 'Forms' ? 'Pick one to start from. Every field, label and button can be changed after.' : 'Pick one to start from. Everything in it can be changed, moved or removed after.' }),
+      h('div', { className: 'ed-picks' }, items.map(function (b) {
+        return h('button', { type: 'button', className: 'ed-pick', on: { click: function () {
+          d.close();
+          try { var el = insertAt(at.ref, b[2], at.how); select(el, true); el.scrollIntoView({ block: 'center' }); refreshBar('Added. Click any part of it to change it.'); } catch (e) { alert(e.message); }
+        } } }, [thumb(b[2]), h('strong', { textContent: b[1] })]);
+      }).concat(h('button', { type: 'button', className: 'ed-pick', on: { click: function () { d.close(); openAi(at.ref, at.how === 'in' ? 'in' : 'after'); } } },
+        [h('span', { className: 'ed-thumb ed-thumb--ai' }, [ico('spark')]), h('strong', { textContent: 'Describe it to AI' })])))
+    ]);
+    d.classList.add('ed-modal--wide');
+    $$('.ed-thumb', d).forEach(function (t) { var i = t.firstChild; if (i.style) i.style.setProperty('--s', t.clientWidth / 1200); });
+  }
+  // A real, tiny rendering of a block, with the site's own styles.
+  function thumb(html) {
+    var inner = h('div', { className: 'ed-thumb__in', inert: true });
+    fragments(document, html).forEach(function (n) { inner.append(n); });
+    $$('[data-e], [id], [name]', inner).forEach(function (n) { ['data-e', 'id', 'name'].forEach(function (a) { n.removeAttribute(a); }); });
+    return h('span', { className: 'ed-thumb', 'aria-hidden': 'true' }, [inner]);
+  }
+  var plusEl = null, plusAt = null;
+  function buildPlus() {
+    plusEl = h('div', { className: 'ed-plus', 'data-ed-ui': '', hidden: true }, [h('button', { type: 'button', textContent: '+ Add section', on: { click: function () { openSections(plusAt); plusEl.hidden = true; } } })]);
+    document.body.append(plusEl);
+    addEventListener('pointermove', function (e) {
+      if (armed) return armMove(e);
+      if (!editing || TEXT_ONLY || dragging || e.buttons || e.target.closest && e.target.closest('dialog, .ed-item, .ed-frame')) { plusEl.hidden = true; return; }
+      if (plusEl.contains(e.target)) return;
+      var z = shell ? 1 / shell.z : 1, all = topSections(), best = null;
+      all.forEach(function (n, i) {
+        var r = n.getBoundingClientRect();
+        [[r.bottom, 'after']].concat(i ? [] : [[r.top, 'before']]).forEach(function (p) {
+          var far = Math.abs(e.clientY - p[0]);
+          if (far < 18 * z && (!best || far < best.far)) best = { far: far, y: p[0], ref: n, how: p[1], left: r.left, width: r.width };
+        });
+      });
+      plusEl.hidden = !best;
+      if (!best) return;
+      plusAt = { ref: best.ref, how: best.how };
+      plusEl.style.cssText = 'left:' + best.left + 'px;width:' + best.width + 'px;top:' + Math.max(14 * z, Math.min(best.y, innerHeight - 14 * z)) + 'px';
+    }, true);
+    addEventListener('scroll', function () { plusEl.hidden = true; }, { passive: true, capture: true });
+  }
+
+  /* -------------------------------------------------------------- forms */
+  // Forms made in the editor: <form data-form="Name"> with data-field parts. The site has to send them
+  // somewhere (see README), so the tools for them show only when EDITOR_HOOKS.forms is set.
+  var FORMS = HOOKS.forms ? Object.assign({ classes: {} }, HOOKS.forms) : null;
+  var FIELD_TYPES = [['text', 'Short text'], ['textarea', 'Long text'], ['email', 'Email'], ['tel', 'Phone'], ['date', 'Date'], ['number', 'Number'], ['select', 'Choose one'], ['checks', 'Choose several'], ['checkbox', 'Tick box']];
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function fieldHtml(f) {
+    var c = FORMS.classes, own = !!c.input, name = esc(f.name || slug(f.label.replace(/<[^>]*>/g, '')));
+    function at(part, style) { return (c[part] ? ' class="' + c[part] + '"' : '') + (own || !style ? '' : ' style="' + style + '"'); }
+    var box = 'font:inherit;padding:10px 12px;border:1px solid;border-radius:8px;width:100%;box-sizing:border-box;background:none;color:inherit';
+    var req = f.required ? ' required=""' : '', hint = f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '', wrapAttrs = ' data-e="i0" data-field="' + f.type + '"' + (FORMS.attrs ? ' ' + FORMS.attrs : '');
+    var label = '<span' + at('label', 'font-weight:600') + ' data-e="t0">' + f.label + '</span>', opts = f.choices && f.choices.length ? f.choices : ['First choice', 'Second choice'];
+    var row = ' style="display:flex;gap:10px;align-items:baseline"';
+    if (f.type === 'checkbox') return '<label' + wrapAttrs + row + '><input type="checkbox" name="' + name + '"' + req + '><span data-e="t0">' + f.label + '</span></label>';
+    if (f.type === 'checks') return '<fieldset' + wrapAttrs + ' style="border:0;padding:0;margin:0;min-width:0;display:grid;gap:8px"><legend' + at('label', 'font-weight:600') + ' data-e="t0">' + f.label + '</legend>' +
+      opts.map(function (o) { return '<label' + row + '><input type="checkbox" name="' + name + '" value="' + esc(o) + '"><span>' + esc(o) + '</span></label>'; }).join('') + '</fieldset>';
+    var control = f.type === 'textarea' ? '<textarea' + at('textarea', box + ';min-height:120px') + ' name="' + name + '"' + req + hint + '></textarea>'
+      : f.type === 'select' ? '<select' + at('input', box) + ' name="' + name + '"' + req + '><option value="">' + esc(f.placeholder || 'Choose…') + '</option>' + opts.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select>'
+        : '<input' + at('input', box) + ' type="' + f.type + '" name="' + name + '"' + ({ email: ' autocomplete="email"', tel: ' autocomplete="tel"' }[f.type] || '') + req + hint + '>';
+    return '<label' + wrapAttrs + at('field', 'display:grid;gap:6px') + '>' + label + control + '</label>';
+  }
+  function readField(s) {
+    var i = $('input, textarea, select', s), t = $('[data-e]', s), type = s.getAttribute('data-field');
+    return { type: type, name: i ? i.getAttribute('name') : '', required: !!i && i.hasAttribute('required'), label: t ? t.innerHTML : 'Label',
+      placeholder: type === 'select' ? ($('option[value=""]', s) || {}).textContent || '' : i && i.getAttribute('placeholder') || '',
+      choices: type === 'select' ? $$('option:not([value=""])', s).map(function (o) { return o.textContent; }) : type === 'checks' ? $$('label', s).map(function (l) { return l.textContent.trim(); }) : [] };
+  }
+  function formHtml(name, fields, send, thanks) {
+    var form = '<form data-e="i0" data-e-list="" data-form="' + esc(name) + '" data-thanks="' + esc(thanks) + '" method="post" action="/api/form"' + (FORMS.classes.form ? ' class="' + FORMS.classes.form + '"' : '') + ' style="' + esc(FORMS.style || 'display:grid;gap:20px;max-width:640px') + '">' +
+      fields.map(function (f) { return fieldHtml({ type: f[0], label: f[1], required: f[2], placeholder: f[3], choices: f[4] }); }).join('') +
+      '<p hidden=""><input name="company" tabindex="-1" autocomplete="off" aria-hidden="true"></p>' +
+      (FORMS.button || '<button type="submit" data-e="t0" style="font:inherit;padding:12px 20px;border:0;border-radius:8px;background:#1d1a16;color:#fff;cursor:pointer;justify-self:start">{send}</button>').replace('{send}', esc(send)) + '</form>';
+    return (FORMS.section || '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">{title}</h2>{form}</section>').replace('{title}', esc(name)).replace('{form}', function () { return form; });
+  }
+  function formBlocks() {
+    if (!FORMS) return [];
+    var NAME = ['text', 'Your name', true, ''], MAIL = ['email', 'Email', true, 'you@example.com'], THANKS = 'Thank you. We will write back soon.';
+    return [
+      ['Forms', 'Contact form', formHtml('Contact', [NAME, MAIL, ['textarea', 'Message', true, '']], 'Send', THANKS)],
+      ['Forms', 'Sign-up form', formHtml('Sign up', [NAME, MAIL, ['tel', 'Phone', false, ''], ['checkbox', 'Send me news by email', false]], 'Sign up', 'You are on the list. Thank you.')],
+      ['Forms', 'Request form', formHtml('Request', [NAME, MAIL, ['select', 'What is it about?', true, '', ['First choice', 'Second choice', 'Something else']], ['date', 'Date', false, ''], ['textarea', 'Details', false, '']], 'Send request', THANKS)],
+      ['Forms', 'Empty form', formHtml('New form', [['text', 'First field', false, '']], 'Send', THANKS)]
+    ].concat(FIELD_TYPES.map(function (t) { return ['Form fields', t[1], fieldHtml({ type: t[0], label: t[1], choices: [] })]; }));
+  }
+  function addField(form, type) {
+    var s = srcEl(keyOf(form)), all = $$('[data-field]', form), last = all[all.length - 1], label = FIELD_TYPES.filter(function (t) { return t[0] === type; })[0][1];
+    var base = slug(label), name = base, n = 2;
+    while ($('[name="' + name + '"]', s)) name = base + '-' + n++;
+    var html = fieldHtml({ type: type, label: label, name: name });
+    var btn = $('[type=submit]', form), ref = last || btn && (btn.hasAttribute('data-e') ? btn : btn.closest('[data-e]'));
+    select(ref && ref !== form ? insertAt(ref, html, last ? 'after' : 'before') : insertAt(form, html, 'in'));
+  }
+  function formPanel(el, group) {                       // the form and field parts of the properties panel
+    var form = el.closest('form[data-form]'), field = el.closest('[data-field]'), out = [];
+    if (!form || !srcEl(keyOf(form)) || TEXT_ONLY) return out;
+    function row(label, input, note) { return h('label', { className: 'ed-field' }, [h('span', { textContent: label }), input, note && h('small', { textContent: note })]); }
+    if (field && srcEl(keyOf(field))) {
+      var f = readField(srcEl(keyOf(field)));
+      var again = function () { syncUnits(); f.label = readField(srcEl(keyOf(field))).label; select(insertAt(field, fieldHtml(f), 'replace'), true); };
+      out.push(group('Field', true, [
+        row('Kind of answer', h('select', { className: 'ed-select', on: { change: function () { f.type = this.value; again(); } } }, FIELD_TYPES.map(function (t) { return h('option', { value: t[0], textContent: t[1], selected: t[0] === f.type }); }))),
+        /^(checks|checkbox|date)$/.test(f.type) ? null : row(f.type === 'select' ? 'First line' : 'Hint in the empty field', h('input', { value: f.placeholder, on: { change: function () { f.placeholder = this.value.trim(); again(); } } })),
+        /^(select|checks)$/.test(f.type) ? row('Choices, one per line', h('textarea', { rows: 5, value: f.choices.join('\n'), on: { change: function () { f.choices = this.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); again(); } } })) : null,
+        f.type === 'checks' ? null : h('label', { className: 'ed-field ed-field--check' }, [h('span', { textContent: 'Must be filled in' }), h('input', { type: 'checkbox', checked: f.required, on: { change: function () { f.required = this.checked; again(); } } })])
+      ]));
+    }
+    var k = keyOf(form), s = srcEl(k);
+    function attr(a) { return h('input', { value: s.getAttribute(a) || '', on: { change: function () { var o = {}; o[a] = this.value.trim() || null; commit({ t: 'attr', id: a + ':' + k, k: k, a: o }); } } }); }
+    out.push(group('Form', !field || el === form, [
+      row('Name', attr('data-form'), 'Shown with each message you get.'),
+      row('After sending, say', attr('data-thanks')),
+      h('div', { className: 'ed-field' }, [h('span', { textContent: 'Add a field' }), h('div', { className: 'ed-chips' }, FIELD_TYPES.map(function (t) { return h('button', { type: 'button', textContent: t[1], on: { click: function () { addField(form, t[0]); } } }); }))])
+    ]));
+    return out;
+  }
+
   /* ------------------------------------------------------------------ bar */
   var bar, status, saveBtn, editBtn, undoBtn, redoBtn;
   function tool(label, title, fn, keepFocus) {
@@ -359,14 +771,15 @@
     } });
   }
   function buildBar() {
-    agentBtn = IN_FRAME ? null : tool('Agent', 'Ask Claude Code to change the site: pages, layout, code, translations', openAgent);
-    if (agentBtn) agentBtn.hidden = true;                // shown once the server says this is the owner
+    agentBtn = tool('Agent', 'Ask Claude Code to change the site: pages, layout, code, translations', openAgent);
+    agentBtn.hidden = true;                // shown once the server says this is the owner
     status = h('span', { className: 'ed-status', role: 'status' });
     saveBtn = tool('Save', 'Save all pending edits (every page) and publish', save);
     saveBtn.classList.add('ed-btn--gold');
     editBtn = tool('Preview', 'Use the site normally. Your unsaved edits stay.', function () { setEditing(!editing); });
     undoBtn = tool('Undo', 'Undo the last change on this page (Ctrl/⌘+Z outside text)', undo);
     redoBtn = tool('Redo', 'Redo what Undo took back (Ctrl/⌘+Shift+Z)', redo);
+    if (shell) return buildTop();
     var pagePick = h('select', { className: 'ed-select', title: 'Go to page (unsaved edits are kept)', on: { change: function () { go(servedUrl(this.value)); } } },
       PAGES.map(function (p) {
         return h('option', { value: p, textContent: p.replace('.html', '') + ((draft.pages[p] || []).length ? ' •' : ''), selected: p === PAGE });
@@ -382,9 +795,7 @@
       h('span', { className: 'ed-group ed-canvas-tools' }, [
         TEXT_ONLY ? null : tool('+ Add', 'Add text, pictures, columns or whole sections: click, or drag onto the page', openLibrary),
         TEXT_ONLY ? null : tool('Design', 'Size, spacing, colours and layout of the selected block', openDesign),
-        tool('Layers', 'Every block on the page, including pop-ups and menus', openLayers),
-        IN_FRAME ? null : tool('Phone', 'Edit the page as a phone shows it', function () { openDevice(390, 'Phone'); }),
-        IN_FRAME ? null : tool('Tablet', 'Edit the page as a tablet shows it', function () { openDevice(820, 'Tablet'); })
+        tool('Layers', 'Every block on the page, including pop-ups and menus', openLayers)
       ]),
       h('span', { className: 'ed-group' }, [
         tool('Page', 'Page title, description and all images on this page', openPagePanel),
@@ -392,7 +803,7 @@
         tool('Guide', 'What you can change on this page, and how', openGuide),
         tool('AI', 'Write, rewrite, redesign or build with AI: pick any spot on the page', function () { openAi(); }),
         agentBtn,
-        NEW_PAGES && !IN_FRAME ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
+        NEW_PAGES ? tool('New page', 'Start a new, empty page and build it with AI', newPage) : null
       ]),
       status,
       h('span', { className: 'ed-group ed-end' }, [
@@ -404,13 +815,13 @@
         tool('Sign out', 'Sign out of the editor', signOut)
       ])
     ]);
-    if (IN_FRAME) bar.classList.add('ed-bar--slim');
     document.body.append(bar);
     // Panels stop where the bar begins, however many rows it wraps to.
     new ResizeObserver(function () { document.documentElement.style.setProperty('--ed-bar', bar.offsetHeight + 'px'); }).observe(bar);
     refreshBar();
   }
   function refreshBar(msg) {
+    if (!status) return;
     var n = pending(), pages = editedPages().filter(function (p) { return p !== PAGE; });
     if (msg != null) status.textContent = msg;
     else if (n) status.textContent = n + ' unsaved edit' + (n > 1 ? 's' : '') + (pages.length ? ' (also on ' + pages.join(', ').replace(/\.html/g, '') + ')' : '') +
@@ -425,10 +836,19 @@
   function lock(msg) {
     setEditing(false);
     if (aiPanel) { aiPanel.remove(); aiPanel = null; }
-    $$('.ed-btn, .ed-select', bar).forEach(function (b) { if (!/Sign out|Reload/.test(b.textContent)) b.disabled = true; });
+    $$('.ed-btn, .ed-select', bar).forEach(function (b) { if (!/Sign out|Reload/.test(b.textContent) && !b.classList.contains('ed-keep')) b.disabled = true; });
     status.textContent = msg;
+    if (!shell) return;
+    shell.root.classList.remove('ed-wait', 'ed-previewing');
+    leftTab('pages');
+    shell.right.replaceChildren(h('div', { className: 'ed-side__body' }, [h('p', { textContent: msg })]));
+    shell.layout();
   }
-  function go(url) { syncUnits(); location.href = url; }
+  function go(url) {
+    syncUnits();
+    if (shell && new URL(url, location.href).origin !== location.origin) return void parent.open(url, '_blank', 'noopener');
+    location.href = url;
+  }
 
   /* ------------------------------------------------------------- editing */
   function setEditing(on) {
@@ -449,7 +869,8 @@
           textContent: '✎ Edit ' + r[3].toLowerCase() + ' (add, change, remove)', on: { click: function () { openDataPanel(r[1], r[2]); } } }));
       });
     });
-    if (!editing && itemBar) { itemBar.hidden = true; pinned = held = current = null; conceal(); drawFrame(); if (panel) { panel.remove(); panel = null; } }
+    if (!editing && itemBar) { itemBar.hidden = true; pinned = held = current = null; conceal(); drawFrame(); if (panel && !shell) { panel.remove(); panel = null; } }
+    if (shell) { arm(null); shell.root.classList.toggle('ed-previewing', !editing); shell.layout(); }
     if (editing) decorate();
     else if (Object.keys(data).length) Object.keys(data).forEach(function (p) { previewData(p, data[p].obj); });   // redraw without the handles
     else decorate();
@@ -483,7 +904,7 @@
       $$('[contenteditable]', t).forEach(function (n) { n.removeAttribute('contenteditable'); });
       $$('font, span:not([class]):not([id]):not([data-e]):not([lang]):not([data-s])', t).forEach(function (n) { n.replaceWith.apply(n, n.childNodes); });
       $$('.new-tab', t).forEach(function (n) { n.remove(); });
-      commit({ t: 'text', id: 'text:' + k, k: k, html: t.innerHTML }, true);
+      commit({ t: 'text', k: k, html: t.innerHTML }, true);   // each pause in typing is an undo step
       if (compOf(k)) allByKey(document, k).forEach(function (n) {    // the other copies on this page follow
         if (n !== live) { n.innerHTML = t.innerHTML; n.edReady = true; }
       });
@@ -501,18 +922,19 @@
     var u = e.target.closest && e.target.closest('[contenteditable][data-e]');
     if (u) markDirty(u);
   }
-  function onKey(e) {
+  function onKey(e, fromPanel) {
     if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); return save(); }
     if (e.key === 'Escape' && picking) { stopPicking(); return; }
-    var inText = e.target.closest && e.target.closest('[contenteditable], input, textarea');
+    var inText = e.target.closest && e.target.closest('[contenteditable], input, textarea, select');
+    if (e.key === 'Escape' && armed) { arm(null); return; }
     if ((e.metaKey || e.ctrlKey) && !inText && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
     if ((e.metaKey || e.ctrlKey) && !inText && e.key.toLowerCase() === 'z') { e.preventDefault(); return undo(); }
-    if (!inText && e.target.closest && onCanvasKey(e)) { e.preventDefault(); return; }
+    if (!inText && e.target.closest && onCanvasKey(e, fromPanel)) { e.preventDefault(); return; }
     if (e.key === 'Escape' && editing && inText && inText.hasAttribute('data-e')) { inText.blur(); return; }   // stop typing; Esc again selects the block around
     if (!editing || !e.target.closest || !e.target.closest('[contenteditable]')) return;
     if (e.key === 'Enter' && !e.shiftKey) {             // new blocks come from the item menu
       e.preventDefault();
-      refreshBar('Tip: Shift+Enter for a line break. To add a paragraph, hover a block and use + (add after).');
+      refreshBar('Tip: Shift+Enter for a line break. To add a paragraph, use + on the block’s menu.');
     }
   }
   function onPaste(e) {
@@ -529,6 +951,7 @@
       stopPicking();
       return f(el);
     }
+    if (armed) { e.preventDefault(); e.stopPropagation(); armClick(e); return; }
     var hit = e.target.closest('[data-e]'), again = !!hit && pinned === hit;
     var box = e.target.closest('dialog'), x = e.target.closest('button, a');
     if (shown.length && (!box || (x && (x.hasAttribute('data-close') || /^close\b/i.test(x.getAttribute('aria-label') || '')))) && !shown.some(function (n) { return n !== box && n.contains(e.target); })) {
@@ -537,7 +960,7 @@
     if (hit && srcEl(keyOf(hit))) select(hit, true); else unselect();
     if (!e.target.closest('dialog') && opensWhat(e.target) && !e.target.closest('.ed-shown')) refreshBar('This opens something. Use “Open” in its menu to edit what’s inside.');
     var cv = e.target.closest('[data-e-canvas]');
-    if (cv === e.target && !cv.children.length) { e.preventDefault(); return openAi(cv, 'in'); }
+    if (cv === e.target && !cv.children.length) { e.preventDefault(); return shell ? openSections({ ref: cv, how: 'in' }) : openAi(cv, 'in'); }
     var img = e.target.closest('img[data-e]');
     var inUnit = e.target.closest('[contenteditable]');
     if (img && !inUnit && !TEXT_ONLY) { e.preventDefault(); e.stopPropagation(); if (again) openImage(img); else refreshBar('Click the picture again to replace it. Drag its edges to resize it.'); return; }
@@ -665,7 +1088,7 @@
     ]), function () {
       var css = f.css();
       if (range) {
-        $('dialog.ed-modal[open]').close();              // an open modal makes the page inert, and commands need the text block
+        $('dialog.ed-modal[open]', UI).close(); window.focus();              // an open modal makes the page inert, and commands need the text block
         var s = getSelection();
         c.unit.focus();
         s.removeAllRanges(); s.addRange(range);
@@ -778,15 +1201,33 @@
   }
 
   /* -------------------------------------------------------------- items */
-  var itemBar, current, linkBtns, openBtn, imgBtn, held = null;
+  var itemBar, wordTools, current, linkBtns, openBtn, imgBtn, held = null;
   function buildItemBar() {
     linkBtns = [
       tool('🔗', 'Edit this link (address, text, new tab)', function () { openLink(anchors(current)[0]); }),
       tool('↗', 'Open this link (your edits are kept)', function () { go(anchors(current)[0].href); })
     ];
     openBtn = tool('Open', 'Show what this button opens, to edit it', function () { var t = opensWhat(current); if (t) { if (shown.indexOf(t) >= 0) conceal(t); else { reveal(t); refreshBar('Opened. Edit it here; “Open” again closes it.'); } } });
-    var grip = h('button', { type: 'button', className: 'ed-btn ed-grip', title: 'Drag to move this block', textContent: '⠿', 'aria-label': 'Drag to move', on: { pointerdown: function (e) { var el = current; startDrag(e, { el: el, click: function () { select(el, true); } }); } } });
-    itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, TEXT_ONLY ? [openBtn, tool('Design', 'Labels and hints of this block', function () { select(current, true); openDesign(); })] : [
+    var grip = h('button', { type: 'button', className: 'ed-btn ed-grip', title: 'Drag to move this block', textContent: '⠿', 'aria-label': 'Drag to move', on: { pointerdown: function (e) { var el = current; if (isFree(el) && pinned === el) return dragFree(e, el); startDrag(e, { el: el, click: function () { select(el, true); } }); } } });
+    var words = [tool('B', 'Bold (select words first)', function () { document.execCommand('bold'); }, true), tool('I', 'Italic (select words first)', function () { document.execCommand('italic'); }, true),
+      tool('Link', 'Make the selected words a link, or change one', function () { editLink(); }, true), tool('Style', 'Colour, size and font of the selected words', function () { openStyle(); }, true)];
+    wordTools = h('span', { className: 'ed-words' }, words);
+    if (shell && !TEXT_ONLY) itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, [
+      grip,
+      itool('parent', 'Around', 'Select the block around this one (Esc)', function () { var p = current.parentElement.closest('[data-e]'); if (p && srcEl(keyOf(p))) select(p, true); else refreshBar('Nothing editable around this.'); }),
+      wordTools,
+      itool('plus', 'Add after', 'Add after this: a paragraph, heading, button, or something you copied', function () { openAdd(current); }),
+      itool('copy', 'Duplicate', 'Duplicate this', function () { dup(current); }),
+      itool('up', 'Up', 'Move up', function () { move(current, -1); }),
+      itool('down', 'Down', 'Move down', function () { move(current, 1); }),
+      linkBtns[0] = itool('link', 'Edit link', 'Edit this link (address, text, new tab)', function () { openLink(anchors(current)[0]); }),
+      linkBtns[1] = itool('go', 'Open link', 'Open this link (your edits are kept)', function () { go(anchors(current)[0].href); }),
+      openBtn,
+      imgBtn = tool('Replace', 'Upload another picture, or change its description', function () { openImage(current); }),
+      itool('spark', 'AI', 'Change this with AI', function () { openAi(current); }),
+      itool('trash', 'Delete', 'Remove this (Undo brings it back)', function () { del(current); })
+    ]);
+    else itemBar = h('div', { className: 'ed-item', 'data-ed-ui': '', hidden: true }, TEXT_ONLY ? [openBtn, tool('Design', 'Labels and hints of this block', function () { select(current, true); openDesign(); })] : [
       grip,
       tool('⤴', 'Select the block around this one (e.g. the whole card or section)', function () {
         var p = current.parentElement.closest('[data-e]');
@@ -807,6 +1248,12 @@
     document.body.append(itemBar);
     document.addEventListener('pointerover', function (e) {
       if (!editing || dragging || e.target.closest('[data-ed-ui]')) return;
+      if (shell) {                                     // the workspace only outlines what a click would select
+        var over = armed ? null : e.target.closest('[data-e]');
+        $$('.ed-hover').forEach(function (n) { n.classList.remove('ed-hover'); });
+        if (over && over !== pinned && srcEl(keyOf(over))) over.classList.add('ed-hover');
+        return;
+      }
       if (pinned && pinned.isConnected) return;          // a clicked block stays selected until another is clicked
       // Stay on the block picked with ⤴ or clicked into while the pointer is on it or on what surrounds it
       // (the menu moves when ⤴ is pressed, leaving the pointer over the enclosing section).
@@ -839,9 +1286,12 @@
     if (imgBtn) imgBtn.hidden = it.tagName !== 'IMG';
     itemBar.hidden = false;
     // Above the block, but always on screen: a tall block's menu waits at the top edge.
-    var low = innerHeight - (bar ? bar.offsetHeight : 0) - itemBar.offsetHeight - 4;
-    itemBar.style.top = Math.max(4, Math.min(r.top - itemBar.offsetHeight + 2, low)) + 'px';
-    itemBar.style.left = Math.max(4, Math.min(r.right, innerWidth - 8) - itemBar.offsetWidth) + 'px';
+    if (wordTools) wordTools.hidden = kindOf(keyOf(it)) !== 't';
+    if (shell) itemBar.style.maxWidth = (innerWidth - 8) * shell.z + 'px';     // a phone is narrower than the menu: it wraps
+    var z = shell ? 1 / shell.z : 1, tall = itemBar.offsetHeight * z, wide = itemBar.offsetWidth * z;
+    var low = innerHeight - (bar && !shell ? bar.offsetHeight : 0) - tall - 4, gap = shell ? -8 * z : 2;
+    itemBar.style.top = Math.max(4, Math.min(r.top - tall + gap, low)) + 'px';
+    itemBar.style.left = Math.max(4, Math.min(r.right, innerWidth - 8) - wide) + 'px';
     itemBar.style.visibility = r.top + r.height < 0 || r.top > innerHeight ? 'hidden' : '';
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
     it.classList.add('ed-current');
@@ -895,12 +1345,11 @@
     drawFrame();
   }
   function del(it) {
-    var last = siblings(it).length < 2;
-    if (!confirm(last ? 'Remove this? It is the only one here; Undo brings it back.' : 'Remove this? (Undo, or + → paste, brings it back.)')) return;
     syncUnits();
     clip(it, 'Removed');
     commit({ t: 'del', k: keyOf(it) });
     unselect();
+    refreshBar('Removed. Undo brings it back.');
   }
 
   // Clipboard: what was copied or removed, newest first, shared by all pages.
@@ -1009,18 +1458,20 @@
       ])
     ]);
     d.addEventListener('close', function () { d.remove(); });
-    document.body.append(d);
+    UI.body.append(d);
     d.showModal();
     return d;
   }
   function drawer(title, body) {
-    $$('.ed-drawer').forEach(function (n) { n.remove(); }); panel = null;
+    $$('.ed-drawer', UI).forEach(function (n) { n.remove(); });
+    if (!shell) panel = null;
     var d = h('aside', { className: 'ed-drawer', 'data-ed-ui': '' }, [
       h('div', { className: 'ed-drawer__head' }, [h('h2', { textContent: title }),
         h('button', { type: 'button', className: 'ed-btn', textContent: 'Close', on: { click: function () { d.remove(); if (panel === d) panel = null; } } })]),
       h('div', { className: 'ed-drawer__body' }, body)
     ]);
-    document.body.append(d);
+    if (shell) shell.root.classList.remove('ed-focus');
+    (shell ? shell.root : document.body).append(d);
     return d;
   }
   function openGuide() {
@@ -1066,8 +1517,8 @@
     openGuide();
   }
 
-  function openPagePanel() {
-    if (!src) return;
+  function openPagePanel() { if (src) drawer('This page · ' + PAGE, pageFields()); }
+  function pageFields() {
     function meta(sel) { return src.querySelector(sel); }
     function field(label, value, hint, sels) {
       var input = h(value.length > 70 ? 'textarea' : 'input', { value: value, rows: 3, on: { change: function () {
@@ -1078,7 +1529,7 @@
     }
     var title = meta('title'), desc = meta('meta[name=description]'), ogt = meta('meta[property="og:title"]'), ogd = meta('meta[property="og:description"]');
     var imgs = $$('img[data-e]').filter(function (i) { return srcEl(keyOf(i)); });
-    drawer('This page · ' + PAGE, [
+    return [
       title && field('Page title (browser tab and Google)', title.textContent, null, ['title']),
       desc && field('Description (Google results)', desc.getAttribute('content'), 'About 150 characters.', ['meta[name=description]']),
       ogt && field('Title when shared (WhatsApp, Facebook…)', ogt.getAttribute('content'), null, ['meta[property="og:title"]', 'meta[name="twitter:title"]']),
@@ -1088,7 +1539,7 @@
         return h('button', { type: 'button', title: srcEl(keyOf(i)).getAttribute('alt') || '(decorative)', on: { click: function () { openImage(i); } } },
           [h('img', { src: i.currentSrc || i.src, alt: '' })]);
       }))
-    ]);
+    ];
   }
 
   /* ------------------------------------------------------------ site data */
@@ -1443,7 +1894,7 @@
   }
   function discard() {
     syncUnits();
-    if (!pending()) return (keepPlace(), location.reload());
+    if (!pending()) return refreshBar('Nothing to discard.');
     if (!confirm('Throw away all ' + pending() + ' unsaved edits, on every page?')) return;
     clearDraft();
     (keepPlace(), location.reload());
@@ -1451,7 +1902,7 @@
   async function signOut() {
     syncUnits();
     await api('logout', {}).catch(function () {});
-    location.reload();                                  // unsaved edits stay in this browser for next time
+    (shell ? parent : window).location.reload();        // unsaved edits stay in this browser for next time
   }
 
   /* ---------------------------------------------------------------- boot */
@@ -1467,7 +1918,8 @@
     // ponytail: pages made with "New page" are remembered per browser; the API does not list the repo
     if (NEW_PAGES) myPages().concat(/^[a-z0-9][a-z0-9-]*\.html$/.test(PAGE) ? [PAGE] : []).forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
     DATA_FILES = cfg.dataFiles || {};
-    TEXT_ONLY = (cfg.textPages || []).indexOf(PAGE) >= 0;
+    TEXT_PAGES = cfg.textPages || [];
+    TEXT_ONLY = isTextPage(PAGE);
     AI_SERVER = cfg.ai || null;
     GLOBAL_BLOCKS = cfg.globalBlocks || [];
     UPLOAD_DIR = cfg.uploadDir || 'uploads';
@@ -1475,13 +1927,28 @@
       document.head.append(h('style', { textContent:
         '.ed-on ' + cfg.forceVisible + '{opacity:1!important;filter:none!important;clip-path:none!important;transform:none!important}' }));
     }
+    LIBRARY = LIBRARY.some(function (b) { return /^\s*<section[^]*data-e-box/.test(b[2]); }) ? LIBRARY : BLANKS.concat(LIBRARY);
+    LIBRARY = LIBRARY.concat(formBlocks());
+    if (NEW_PAGES) api('pages').then(function (d) {       // pages made here by anyone, not just in this browser
+      d.pages.forEach(function (p) { if (PAGES.indexOf(p) < 0) PAGES.push(p); });
+      if (shell && shell.tab === 'pages') leftTab();
+    }, function () { /* an older back end */ });
+    document.documentElement.classList.add(shell ? 'ed-canvas' : 'ed-classic');
     buildBar();
     buildItemBar();
     buildCanvas();
+    if (!TEXT_ONLY) buildPlus();
     document.addEventListener('input', onInput, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('paste', onPaste, true);
     addEventListener('click', onClick, true);
+    document.addEventListener('pointerdown', function (e) { if (!e.target.closest('.ed-menu')) closeMenu(); }, true);
+    document.addEventListener('contextmenu', function (e) {
+      var el = editing && !e.target.closest('[data-ed-ui]') && e.target.closest('[data-e]');
+      if (!el || TEXT_ONLY || !srcEl(keyOf(el)) || !getSelection().isCollapsed) return;   // on selected words: the browser's own menu
+      e.preventDefault();
+      blockMenu.apply(null, [el].concat(toUI(e.clientX, e.clientY)));
+    });
     addEventListener('mousedown', onPointerDown, true);
     // A press selects the block, which draws handles under the pointer: they must not catch the click.
     addEventListener('pointerdown', function (e) { if (!e.target.closest('[data-ed-ui]')) document.documentElement.classList.add('ed-press'); }, true);
@@ -1489,7 +1956,7 @@
     addEventListener('submit', function (e) { if (editing) e.preventDefault(); }, true);
     addEventListener('pagehide', syncUnits);
 
-    if (agentBtn) api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; if (agentJob().run) agentPoll(); } }, function () {});
+    api('me').then(function (me) { if (me.agent) { agentBtn.hidden = false; if (agentJob().run) agentPoll(); } }, function () {});
     refreshBar('Loading…');
     var f;
     try {
@@ -1517,8 +1984,9 @@
     }
     Object.keys(draft.data).forEach(function (p) { previewData(p, draft.data[p].obj); });
     setEditing(true);
+    if (shell) { shell.root.classList.remove('ed-wait'); openDesign(); leftTab(); shell.layout(); }
     backToPlace();
-    if (!IN_FRAME) guideOnce();
+    if (!shell) guideOnce();
   }
 
   /* --------------------------------------------------------------- agent */
@@ -1628,7 +2096,6 @@
   // drafts and saves like typing. Moves follow the page's flow (before / after / inside a block),
   // never absolute positions, so pages stay responsive.
   var frameEl, panel = null, pinned = null, dragging = null, shown = [];
-  var IN_FRAME = window.name === 'ed-device';
   var phoneOnly = null;                               // null: decided by the width of the window
 
   function select(el, keepScroll) {
@@ -1638,6 +2105,8 @@
     if (!keepScroll) bring(el);
     drawFrame();
     if (panel) openDesign();
+    $$('.ed-hover').forEach(function (n) { n.classList.remove('ed-hover'); });
+    showLayer(el);
   }
   function bring(el) {                                // scroll to it; inside a pop-up only the pop-up scrolls
     var box = el.closest('dialog'), r = el.getBoundingClientRect();
@@ -1652,6 +2121,8 @@
     itemBar.hidden = true;
     $$('.ed-current').forEach(function (n) { n.classList.remove('ed-current'); });
     drawFrame();
+    drawLayers();
+    if (shell && panel) openDesign();
   }
   function drawFrame() {
     if (!frameEl) return;
@@ -1661,13 +2132,14 @@
     if (frameEl.hidden) return;
     var b = pinned.getBoundingClientRect();
     frameEl.classList.toggle('ed-frame--low', b.height < 48);
+    frameEl.lastChild.textContent = Math.round(b.width) + ' × ' + Math.round(b.height);
     var x1 = Math.max(b.left, 3), x2 = Math.min(b.right, document.documentElement.clientWidth - 9);   // full-width blocks keep their handles on screen
     frameEl.style.cssText = 'left:' + x1 + 'px;top:' + b.top + 'px;width:' + (x2 - x1) + 'px;height:' + b.height + 'px';
   }
   function buildCanvas() {
     frameEl = h('div', { className: 'ed-frame', 'data-ed-ui': '', hidden: true }, [['e', 'Drag to change the width'], ['s', 'Drag to change the height'], ['se', 'Drag to resize']].map(function (d) {
       return h('i', { className: 'ed-size ed-size--' + d[0], title: d[1], on: { pointerdown: function (e) { startResize(e, d[0]); } } });
-    }));
+    }).concat(h('b', { className: 'ed-dims' })));
     document.body.append(frameEl);
     addEventListener('scroll', drawFrame, { passive: true, capture: true });
     addEventListener('resize', function () { drawFrame(); if (current && !itemBar.hidden) showItemBar(current); });
@@ -1756,7 +2228,8 @@
   function fits(what, ref, how) {
     var parent = how === 'in' ? ref : ref.parentElement;
     if (!parent || parent.closest('[data-e][contenteditable]')) return false;   // never inside a line of text
-    var tag = what.el ? what.el.tagName : (/^\s*<([a-z0-9]+)/i.exec(what.html) || [, ''])[1].toUpperCase();
+    var html = what.el ? '' : what.html, tag = what.el ? what.el.tagName : (/^\s*<([a-z0-9]+)/i.exec(what.html) || [, ''])[1].toUpperCase();
+    if ((what.el ? what.el.hasAttribute('data-field') : /^\s*<[^>]*data-field=/.test(html)) && !parent.closest('form')) return false;   // a question belongs in a form
     var list = /^(UL|OL)$/.test(parent.tagName);
     if (/^(TBODY|TR|DL|TABLE)$/.test(parent.tagName)) return !!what.el && what.el.parentElement === parent;
     return list === (tag === 'LI');
@@ -1775,6 +2248,13 @@
     });
     var empty = chain[0] && kindOf(keyOf(chain[0])) === 'i' && !chain[0].children.length && !chain[0].textContent.trim() ? chain[0] : null;
     if (empty && fits(what, empty, 'in')) return { ref: empty, how: 'in' };
+    // Straight on a box (its padding or a gap): next to its nearest part.
+    if (chain[0] && chain[0].hasAttribute('data-e-box') && chain[0].children.length && !what.section && !(what.el && (what.el.tagName === 'SECTION' || what.el.parentElement === chain[0].parentElement))) {
+      var near = Array.prototype.filter.call(chain[0].children, function (n) { return n !== what.el && n.hasAttribute('data-e') && srcEl(keyOf(n)) && fits(what, n, 'after'); })
+        .map(function (n) { var b = n.getBoundingClientRect(); return { n: n, d: Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom)) }; })
+        .sort(function (a, b) { return a.d - b.d; })[0];
+      if (near) chain.unshift(near.n);
+    }
     var ok = chain.filter(function (c) { return fits(what, c, 'after'); });
     // A sibling wins (reordering a list of cards); a whole section goes between sections.
     var ref = what.el && ok.filter(function (c) { return c.parentElement === what.el.parentElement; })[0] ||
@@ -1784,42 +2264,57 @@
     var box = ref.getBoundingClientRect();
     return { ref: ref, across: across, how: (across ? x < box.left + box.width / 2 : y < r.top + r.height / 2) ? 'before' : 'after' };
   }
+  function fromUI(x, y) {                               // a point in the window → the same point in the page
+    var r = shell.frame.getBoundingClientRect();
+    return [(x - r.left) / shell.z, (y - r.top) / shell.z];
+  }
   function startDrag(e, what) {
     if (e.button) return;
     e.preventDefault();
+    var win = e.view || window, far = win !== window;      // far: dragged out of a panel, over the page's frame
     var x0 = e.clientX, y0 = e.clientY, going = false, at = null, scroller = 0, px = x0, py = y0;
     var ghost = h('div', { className: 'ed-ghost', 'data-ed-ui': '', textContent: what.label || layerName(what.el) });
-    var line = h('div', { className: 'ed-drop', 'data-ed-ui': '', hidden: true });
+    var line = h('div', { className: 'ed-drop', 'data-ed-ui': '', hidden: true }), tline = h('div', { className: 'ed-drop', 'data-ed-ui': '', hidden: true });
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic event */ }
     function find() {
-      at = dropAt(what, px, py);
-      line.hidden = !at;
-      if (!at) return;
-      var r = at.ref.getBoundingClientRect();
-      line.style.cssText = at.how === 'in' ? 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px;opacity:.35'
-        : at.across ? 'left:' + ((at.how === 'before' ? r.left : r.right) - 2) + 'px;top:' + r.top + 'px;width:4px;height:' + r.height + 'px'
-          : 'left:' + r.left + 'px;top:' + ((at.how === 'before' ? r.top : r.bottom) - 2) + 'px;width:' + r.width + 'px;height:4px';
+      at = win === UI.defaultView ? treeDropAt(what, px, py) : null;
+      tline.hidden = !at;
+      if (at) {
+        var r = at.row;
+        tline.classList.toggle('ed-drop--in', at.how === 'in');
+        tline.style.cssText = 'left:' + r.left + 'px;width:' + r.width + 'px;' + (at.how === 'in' ? 'top:' + r.top + 'px;height:' + r.height + 'px' : 'top:' + ((at.how === 'before' ? r.top : r.bottom) - 1) + 'px;height:2px');
+        line.hidden = true;
+        return;
+      }
+      var p = far ? fromUI(px, py) : [px, py];
+      if (p[0] >= 0 && p[1] >= 0 && p[0] < innerWidth && p[1] < innerHeight) at = dropAt(what, p[0], p[1]);
+      showDrop(line, at);
     }
     function mv(ev) {
       px = ev.clientX; py = ev.clientY;
       if (!going) {
         if (Math.hypot(px - x0, py - y0) < 5) return;
         going = true; dragging = what; syncUnits();
-        document.body.append(ghost, line);
-        document.documentElement.classList.add('ed-dragging');
+        if (plusEl) plusEl.hidden = true;
+        win.document.body.append(ghost, tline);
+        document.body.append(line);
+        document.documentElement.classList.add('ed-dragging'); UI.documentElement.classList.add('ed-dragging');
         if (what.el) what.el.classList.add('ed-lifted');
         scroller = setInterval(function () {           // near the top or bottom: keep the page moving
-          var d = py < 70 ? -18 : py > innerHeight - 110 ? 18 : 0;
+          var p = far ? fromUI(px, py) : [px, py];
+          if (p[0] < 0 || p[0] > innerWidth) return;
+          var d = p[1] < 70 ? -18 : p[1] > innerHeight - (shell ? 70 : 110) ? 18 : 0;
           if (d) { scrollBy(0, d); find(); }
         }, 24);
       }
-      ghost.style.transform = 'translate(' + (px + 14) + 'px,' + (py + 10) + 'px)';
+      ghost.style.transform = 'translate(' + (px + 14) + 'px,' + (py + 10) + 'px)' + (shell && !far ? ' scale(var(--ed-z))' : '');
       find();
     }
     function end(drop) {
-      removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', cancel, true); removeEventListener('keydown', esc, true);
+      win.removeEventListener('pointermove', mv, true); win.removeEventListener('pointerup', up, true); win.removeEventListener('pointercancel', cancel, true); win.removeEventListener('keydown', escKey, true);
       clearInterval(scroller);
-      ghost.remove(); line.remove(); dragging = null;
-      document.documentElement.classList.remove('ed-dragging');
+      ghost.remove(); line.remove(); tline.remove(); dragging = null;
+      document.documentElement.classList.remove('ed-dragging'); UI.documentElement.classList.remove('ed-dragging');
       if (what.el) what.el.classList.remove('ed-lifted');
       if (!going) return what.click && drop ? what.click() : undefined;
       if (!drop || !at) return refreshBar(drop ? 'Not moved: it can’t go there.' : null);
@@ -1833,8 +2328,30 @@
     }
     function up() { end(true); }
     function cancel() { end(false); }
-    function esc(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(false); } }
-    addEventListener('pointermove', mv, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', cancel, true); addEventListener('keydown', esc, true);
+    function escKey(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(false); } }
+    win.addEventListener('pointermove', mv, true); win.addEventListener('pointerup', up, true); win.addEventListener('pointercancel', cancel, true); win.addEventListener('keydown', escKey, true);
+  }
+  // Free placing: the block keeps its place in the page's flow and is drawn some way off it (CSS translate).
+  var freeKey = null;
+  function offsetOf(el) { return (styleOf(el, 'translate') || '0px 0px').split(/\s+/).concat('0px').slice(0, 2).map(function (v) { return parseFloat(v) || 0; }); }
+  function isFree(el) { return freeKey === keyOf(el) || !!styleOf(el, 'translate'); }
+  function setOffset(el, x, y) { setStyle(el, { translate: x || y ? Math.round(x) + 'px ' + Math.round(y) + 'px' : '' }); }
+  function dragFree(e, el) {
+    e.preventDefault();
+    var x = e.clientX, y = e.clientY, o = offsetOf(el), now = o, grip = e.target, was = el.getAttribute('style');
+    grip.setPointerCapture(e.pointerId);
+    function mv(ev) {
+      now = [o[0] + ev.clientX - x, o[1] + ev.clientY - y];
+      el.style.setProperty('translate', now[0] + 'px ' + now[1] + 'px', 'important');
+      drawFrame();
+      refreshBar('X ' + Math.round(now[0]) + '  Y ' + Math.round(now[1]));
+    }
+    function up() {
+      ['pointermove', 'pointerup', 'pointercancel'].forEach(function (t, i) { grip.removeEventListener(t, i ? up : mv); });
+      if (was == null) el.removeAttribute('style'); else el.setAttribute('style', was);
+      if (now !== o) { setOffset(el, now[0], now[1]); select(el, true); }
+    }
+    grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
   }
 
   /* Hidden parts: pop-ups, menus and anything behind [hidden] can be opened while editing. Live page only. */
@@ -1866,47 +2383,129 @@
     return t && (t.tagName === 'DIALOG' || hiddenNow(t) || shown.indexOf(t) >= 0) ? t : null;
   }
 
-  /* Layers: the page as a list of blocks, hidden ones included. */
+  /* Layers: the page as a tree of blocks, hidden ones included. Click selects, drag reorders, a double
+     click renames, the eye hides or shows. */
+  var layerTimer = 0, lastRow = {}, treeOpen = shell ? shell.open : {};
+  function layerId(el) { return keyOf(el) || '#' + (el.id || el.getAttribute('data-component')); }
+  function layerKids(el) {
+    return Array.prototype.reduce.call(el.children, function (out, c) {
+      if (c.hasAttribute('data-ed-ui') || /^(SCRIPT|STYLE|SVG)$/i.test(c.tagName) || c.getAttribute('aria-hidden') === 'true') return out;
+      var own = c.hasAttribute('data-e') && srcEl(keyOf(c));
+      return out.concat(own || c.tagName === 'DIALOG' || c.hasAttribute('data-component') ? [c] : layerKids(c));
+    }, []);
+  }
+  function layerIcon(el) {
+    var t = el.tagName;
+    return t === 'IMG' || t === 'FIGURE' ? 'image' : t === 'SECTION' ? 'section' : t === 'FORM' || el.hasAttribute('data-field') ? 'form' : /^(UL|OL)$/.test(t) ? 'list'
+      : t === 'A' ? 'link' : el.hasAttribute('data-e') && kindOf(keyOf(el)) === 't' ? 'text' : 'box';
+  }
+  function layerRow(el, depth) {
+    var keyed = !!el.hasAttribute('data-e') && !!srcEl(keyOf(el)), id = layerId(el), pop = el.tagName === 'DIALOG';
+    var gone = keyed && styleOf(el, 'display') === 'none', hid = gone || hiddenNow(el) || !el.getClientRects().length;
+    var sub = keyed && kindOf(keyOf(el)) === 't' ? [] : layerKids(el), open = !!treeOpen[id];
+    var name = h('span', { className: 'ed-layer__name', textContent: pop ? 'Pop-up: ' + (($('h1,h2,h3,h4', el) || el).textContent.replace(/\s+/g, ' ').trim().slice(0, 40) || el.id)
+      : el.hasAttribute('data-component') && !el.getAttribute('data-name') ? 'Shared: ' + el.getAttribute('data-component') : layerName(el) });
+    function go() {
+      if (lastRow.id === id && Date.now() - lastRow.t < 450 && keyed && !TEXT_ONLY) { lastRow = {}; return rename($$('.ed-layer', UI).filter(function (n) { return n.edEl === el; })[0]); }
+      lastRow = { id: id, t: Date.now() };
+      reveal(el);
+      var t = keyed ? el : $('[data-e]', el);
+      if (t) { reveal(t); select(t, true); }
+      bring(el);
+    }
+    function rename(at) {                               // the second of two quick clicks (the first one redrew the list)
+      var inp = h('input', { value: el.getAttribute('data-name') || '', placeholder: 'Name of this layer' }), done = false;
+      function finish(keep) {
+        if (done) return;
+        done = true;
+        var v = inp.value.trim();
+        inp.remove();
+        if (keep && v !== (el.getAttribute('data-name') || '')) commit({ t: 'attr', id: 'name:' + id, k: id, a: { 'data-name': v || null } });
+        drawLayers();
+      }
+      inp.addEventListener('blur', function () { finish(true); });
+      inp.addEventListener('keydown', function (ev) { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') finish(false); });
+      $('.ed-layer__name', at).replaceWith(inp); inp.focus();
+    }
+    var row = h('div', { className: 'ed-layer', tabIndex: 0, role: 'treeitem', style: '--d:' + depth, title: hid ? 'Hidden until opened. Click to show it.' : '', on: {
+      pointerdown: function (e) {
+        if (e.button || e.target.closest('button, input')) return;
+        if (keyed && !TEXT_ONLY) startDrag(e, { el: el, click: go }); else go();
+        row.focus({ preventScroll: true });
+      },
+      keydown: function (e) { if (e.key === 'Enter' && e.target === row) { e.preventDefault(); e.stopPropagation(); go(); } },
+      contextmenu: function (e) { if (!keyed) return; e.preventDefault(); if (shell) blockMenu.apply(null, [el].concat(fromUI(e.clientX, e.clientY))); else blockMenu(el, e.clientX, e.clientY); }
+    } }, [
+      sub.length ? h('button', { type: 'button', className: 'ed-caret', title: open ? 'Close' : 'Open', 'aria-label': open ? 'Close' : 'Open', on: { click: function () { treeOpen[id] = !open; drawLayers(); } } }, [ico('caret')]) : h('i', { className: 'ed-caret' }),
+      ico(layerIcon(el)), name, hid && !gone ? h('small', { textContent: 'hidden' }) : null,
+      keyed && !TEXT_ONLY && !pop ? h('button', { type: 'button', className: 'ed-eye', title: gone ? 'Show' : 'Hide', 'aria-label': gone ? 'Show' : 'Hide', 'aria-pressed': String(gone), on: { click: function () { setStyle(el, { display: gone ? '' : 'none' }); drawLayers(); } } }, [ico(gone ? 'off' : 'eye')]) : null
+    ]);
+    if (sub.length) row.setAttribute('aria-expanded', String(open));
+    row.setAttribute('aria-selected', String(el === pinned));
+    row.edEl = el;
+    return [row].concat(open ? [].concat.apply([], sub.map(function (c) { return layerRow(c, depth + 1); })) : []);
+  }
+  function drawLayers() {
+    clearTimeout(layerTimer);
+    var box = $('.ed-layers', UI);
+    if (!box || !src || $('input', box)) return;
+    var had = box.contains(UI.activeElement);
+    box.replaceChildren.apply(box, [].concat.apply([], layerKids(document.body).map(function (c) { return layerRow(c, 0); })));
+    var on = $('[aria-selected=true]', box);
+    if (had && on) on.focus({ preventScroll: true });
+  }
+  function soonLayers() { clearTimeout(layerTimer); layerTimer = setTimeout(drawLayers, 120); }
+  function showLayer(el) {                              // open the tree down to it, and scroll the row into view
+    for (var n = el.parentElement; n && n !== document.body; n = n.parentElement) if (n.hasAttribute('data-e') || n.tagName === 'DIALOG' || n.hasAttribute('data-component')) treeOpen[layerId(n)] = true;
+    drawLayers();
+    var row = $('.ed-layers [aria-selected=true]', UI);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+  function layersView() {
+    return [h('div', { className: 'ed-layers', role: 'tree', 'aria-label': 'Layers' }),
+      h('p', { className: 'ed-note', textContent: TEXT_ONLY ? 'Click a name to go to it.' : 'Drag to move. Double-click to rename. Right-click for more.' })];
+  }
   function openLayers() {
     if (!src) return;
-    function kids(el) {
-      return Array.prototype.reduce.call(el.children, function (out, c) {
-        if (c.hasAttribute('data-ed-ui') || /^(SCRIPT|STYLE|SVG)$/i.test(c.tagName) || c.getAttribute('aria-hidden') === 'true') return out;
-        var own = c.hasAttribute('data-e') && srcEl(keyOf(c));
-        return out.concat(own || c.tagName === 'DIALOG' || c.hasAttribute('data-component') ? [c] : kids(c));
-      }, []);
-    }
-    function row(el) {
-      var keyed = el.hasAttribute('data-e'), hid = hiddenNow(el) || !el.getClientRects().length;
-      var name = el.tagName === 'DIALOG' ? 'Pop-up: ' + (($('h1,h2,h3,h4', el) || el).textContent.replace(/\s+/g, ' ').trim().slice(0, 40) || el.id)
-        : el.hasAttribute('data-component') ? 'Shared: ' + el.getAttribute('data-component') : layerName(el);
-      var btn = h('button', { type: 'button', className: 'ed-layer', title: hid ? 'Hidden until opened. Click to show it.' : 'Select it on the page', on: { click: function (e) {
-        e.preventDefault(); e.stopPropagation();
-        reveal(el);
-        var t = keyed ? el : $('[data-e]', el);
-        if (t) { reveal(t); select(t); }
-        bring(el);
-        var tag = $('small', btn); if (tag) tag.remove();
-        showItemBar(t || el);
-      } } }, [h('span', { textContent: name }), hid && h('small', { textContent: 'hidden' })]);
-      var sub = kindOf(keyed ? keyOf(el) : 'i0') === 't' ? [] : kids(el);
-      if (!sub.length) return h('li', {}, [btn]);
-      var det = h('details', { on: { toggle: function () { if (det.open && !det.edFull) { det.edFull = true; det.append(h('ul', {}, sub.map(row))); } } } }, [h('summary', {}, [btn])]);
-      return h('li', {}, [det]);
-    }
-    drawer('Layers', [h('p', { className: 'ed-note', textContent: 'Every block on this page, including pop-ups and menus you normally can’t see. Click a name to select it.' }),
-      h('ul', { className: 'ed-layers' }, kids(document.body).map(row))]);
+    if (shell) return leftTab('layers');
+    drawer('Layers', layersView());
+    drawLayers();
+  }
+  function treeDropAt(what, x, y) {                     // before, after or into the layer under the pointer
+    var row = UI.elementFromPoint(x, y);
+    row = row && row.closest('.ed-layer');
+    var ref = row && row.edEl;
+    if (!ref || !ref.hasAttribute('data-e') || !srcEl(keyOf(ref)) || ref === what.el || (what.el && (what.el.contains(ref) || !sameScope(ref, what.el)))) return null;
+    var r = row.getBoundingClientRect(), f = (y - r.top) / r.height, how = f < .5 ? 'before' : 'after';
+    var into = kindOf(keyOf(ref)) === 'i' && !/^(IMG|HR|IFRAME)$/.test(ref.tagName) && fits(what, ref, 'in');
+    if (into && f > .28 && f < .72) how = 'in';
+    else if (!fits(what, ref, how)) { if (!into) return null; how = 'in'; }
+    return { ref: ref, how: how, row: r };
+  }
+  function spaced(el) {                                  // the first words of a block, with a space between its parts
+    var walk = document.createTreeWalker(el, 4), out = '', n;
+    while (out.length < 60 && (n = walk.nextNode())) if (!/^(STYLE|SCRIPT)$/.test(n.parentNode.tagName)) out += n.data + ' ';
+    return out.trim() || el.getAttribute('aria-label') || '';
   }
   function layerName(el) {
     var names = { SECTION: 'Section', HEADER: 'Header', FOOTER: 'Footer', NAV: 'Menu', UL: 'List', OL: 'List', LI: 'Item', IMG: 'Image', FIGURE: 'Picture', A: 'Link', BUTTON: 'Button', P: 'Text', H1: 'Heading', H2: 'Heading', H3: 'Heading', H4: 'Heading', ARTICLE: 'Card', FORM: 'Form', MAIN: 'Page', ASIDE: 'Side block', BLOCKQUOTE: 'Quote' };
+    if (el.getAttribute('data-name')) return el.getAttribute('data-name');
+    if (el.hasAttribute('data-form')) return 'Form: ' + el.getAttribute('data-form');
     var head = kindOf(keyOf(el)) === 't' ? el : $('h1,h2,h3,h4', el) || el;
-    var text = (el.tagName === 'IMG' ? el.alt : head.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-    return (names[el.tagName] || 'Block') + (text ? ': ' + text.slice(0, 40) + (text.length > 40 ? '…' : '') : '');
+    if (el.hasAttribute('data-field')) head = $('legend,span', el) || el;
+    var text = (el.tagName === 'IMG' ? el.alt : head === el && kindOf(keyOf(el)) !== 't' ? spaced(el) : head.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    return (el.hasAttribute('data-field') ? 'Field' : names[el.tagName] || (kindOf(keyOf(el)) === 't' ? 'Text' : 'Box')) + (text ? ': ' + text.slice(0, 40) + (text.length > 40 ? '…' : '') : '');
   }
 
   /* Block library: click to add after the selected block, or drag to a spot. */
   var PIC = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='500'%3E%3Crect width='100%25' height='100%25' fill='%23a39580'/%3E%3C/svg%3E";
   var CARD = '<div data-e="i0"><h3 data-e="t0">Title</h3><p data-e="t0">A short line about it.</p></div>';
+  function boxes(n) { return new Array(n + 1).join('<div data-e="i0" data-e-box=""></div>'); }
+  function blankSection(n) {
+    return '<section data-e="i0" style="padding:64px 24px">' + (n < 2 ? boxes(1)
+      : '<div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,' + (n > 2 ? 220 : 280) + 'px),1fr));gap:24px">' + boxes(n) + '</div>') + '</section>';
+  }
+  var BLANKS = [['Sections', 'Empty section', blankSection(1)], ['Sections', 'Two empty columns', blankSection(2)], ['Sections', 'Three empty columns', blankSection(3)]];
   var LIBRARY = HOOKS.library || [
     ['Text', 'Heading', '<h2 data-e="t0">New heading</h2>'],
     ['Text', 'Paragraph', '<p data-e="t0">New paragraph. Click to write.</p>'],
@@ -1915,9 +2514,9 @@
     ['Text', 'Button', '<a class="button" href="#" data-e="t0">New button</a>'],
     ['Media', 'Image', '<img src="' + PIC + '" alt="" width="800" height="500" style="max-width:100%;height:auto" data-e="m0">'],
     ['Media', 'YouTube video', '<div data-e="i0"><iframe src="https://www.youtube.com/embed/aqz-KE-bpKQ" title="Video" loading="lazy" allowfullscreen style="width:100%;aspect-ratio:16/9;border:0"></iframe></div>'],
-    ['Layout', 'Section', '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">New section</h2><p data-e="t0">Say what it is about.</p></section>'],
-    ['Layout', 'Text and image', '<section data-e="i0" style="padding:64px 24px"><div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:32px;align-items:center"><div data-e="i0"><h2 data-e="t0">Heading</h2><p data-e="t0">A few lines beside the picture.</p></div><div data-e="i0"><img src="' + PIC + '" alt="" width="800" height="500" style="width:100%;height:auto" data-e="m0"></div></div></section>'],
-    ['Layout', 'Three cards', '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">Heading</h2><div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:24px">' + CARD + CARD + CARD + '</div></section>'],
+    ['Sections', 'Heading and text', '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">New section</h2><p data-e="t0">Say what it is about.</p></section>'],
+    ['Sections', 'Text and image', '<section data-e="i0" style="padding:64px 24px"><div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:32px;align-items:center"><div data-e="i0"><h2 data-e="t0">Heading</h2><p data-e="t0">A few lines beside the picture.</p></div><div data-e="i0"><img src="' + PIC + '" alt="" width="800" height="500" style="width:100%;height:auto" data-e="m0"></div></div></section>'],
+    ['Sections', 'Three cards', '<section data-e="i0" style="padding:64px 24px"><h2 data-e="t0">Heading</h2><div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:24px">' + CARD + CARD + CARD + '</div></section>'],
     ['Layout', 'Two columns', '<div data-e="i0" data-e-list="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:24px">' + CARD + CARD + '</div>'],
     ['Layout', 'Divider', '<hr data-e="i0">'],
     ['Layout', 'Space', '<div data-e="i0" aria-hidden="true" style="height:48px"></div>']
@@ -1931,11 +2530,15 @@
     var t = pinned && pinned.isConnected ? pinned : null;
     if (t && section) for (var n = t; n && n !== document.body; n = n.parentElement) if (n.hasAttribute('data-e') && n.parentElement.tagName === 'MAIN') t = n;
     while (t && !fits({ html: html }, t, 'after')) t = t.parentElement && t.parentElement.closest('[data-e]');
+    // An empty box, or a box chosen on purpose, takes the block inside it.
+    var box = pinned && pinned.isConnected && !section && (pinned.hasAttribute('data-e-box') ? pinned : $$('[data-e-box]', pinned).filter(function (b) { return !b.children.length; })[0]);
+    if (box && fits({ html: html }, box, 'in')) { try { select(insertAt(box, html, 'in')); } catch (e) { alert(e.message); } return; }
     t = t || lastBlock();
     if (!t) return alert('Select a block on the page first.');
     try { select(insertAt(t, html, t.hasAttribute('data-e-canvas') ? 'in' : 'after')); } catch (e) { alert(e.message); }
   }
-  function openLibrary() {
+  function openLibrary() { if (shell) leftTab('add'); else drawer('Add a block', libraryView()); }
+  function libraryView() {
     var groups = {};
     LIBRARY.forEach(function (b) { (groups[b[0]] = groups[b[0]] || []).push([b[1], b[2]]); });
     var saved = clips().map(function (c) { return [c.label, c.html]; });
@@ -1944,13 +2547,13 @@
     Object.keys(groups).forEach(function (g) {
       body.push(h('h3', { textContent: g }), h('div', { className: 'ed-lib' }, groups[g].map(function (b) {
         var section = /^\s*<section/i.test(b[1]), add = function () { addBlock(b[1], section); };
-        return h('button', { type: 'button', className: 'ed-choice', textContent: b[0], on: {
+        return h('button', { type: 'button', className: 'ed-choice', on: {
           pointerdown: function (e) { startDrag(e, { html: b[1], label: b[0], section: section, click: add }); },
           keydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); add(); } }
-        } });
+        } }, [section && shell ? thumb(b[1]) : null, h('span', { textContent: b[0] })]);
       })));
     });
-    drawer('Add a block', body);
+    return body;
   }
 
   /* Details: links, labels, hints and other attributes that belong to the selected block. */
@@ -1985,36 +2588,85 @@
   var RANGES = { 'font-size': [10, 96], 'gap': [0, 120], 'border-radius': [0, 80], 'padding': [0, 200], 'margin': [0, 200], 'width': [5, 100], 'max-width': [200, 1600], 'min-height': [0, 1000] };
   function openDesign() {
     var el = pinned || current;
-    if (panel) { var top = $('.ed-drawer__body', panel).scrollTop; panel.remove(); panel = null; }
+    if (panel && $('.ed-drawer__body', panel)) var top = $('.ed-drawer__body', panel).scrollTop;
+    if (panel && !shell) { panel.remove(); panel = null; }
     if (!el || !el.isConnected || !srcEl(keyOf(el))) {
-      panel = drawer('Design', [h('p', { className: 'ed-note', textContent: 'Click anything on the page to select it.' })]);
+      panel = side(shell ? nothingSelected() : [h('p', { className: 'ed-note', textContent: 'Click anything on the page to select it.' })]);
       return tie();
     }
     if (pinned !== el) { pinned = held = el; showItemBar(el); drawFrame(); }
     var now = getComputedStyle(el), kind = kindOf(keyOf(el)), box = /grid|flex/.test(now.display) || el.children.length > 1;
+    var words = kind === 't', empty = !words && kind !== 'm' && !el.textContent.trim() && !$('img, input, iframe, video', el);
     function field(label, input) { return h('label', { className: 'ed-field' }, [h('span', { textContent: label }), input]); }
     function put(prop, v) { var c = {}; c[prop] = v; setStyle(el, c); }
     function slide(label, prop, unit) {
       unit = unit || 'px';
       var own = styleOf(el, prop), r = RANGES[prop.replace(/-(top|right|bottom|left)$/, '')] || [0, 200];
-      var num = parseFloat(own || (unit === 'px' ? now.getPropertyValue(prop) : '')) ;
+      var num = parseFloat(own);
+      if (isNaN(num) && unit === 'px') num = parseFloat(now.getPropertyValue(prop));   // var(…), or not set here
       var range = h('input', { type: 'range', min: r[0], max: r[1], value: isNaN(num) ? (unit === '%' ? 100 : 0) : num, 'aria-label': label });
       var text = h('input', { className: 'ed-num', value: own, placeholder: isNaN(num) ? 'auto' : Math.round(num) + unit, 'aria-label': label + ' value' });
       range.addEventListener('input', function () { text.value = range.value + unit; put(prop, text.value); });
       text.addEventListener('change', function () { var v = text.value.trim(); if (/^-?\d+(\.\d+)?$/.test(v)) v += unit; text.value = v; put(prop, v); });
       return h('div', { className: 'ed-slide', 'data-prop': prop }, [h('span', { textContent: label }), range, text]);
     }
-    function choose(label, prop, opts) {
+    function choose(label, prop, opts, also) {
       var own = styleOf(el, prop), g = h('div', { className: 'ed-seg', role: 'group', 'aria-label': label });
       opts.forEach(function (o) {
         g.append(h('button', { type: 'button', textContent: o[1], title: o[2] || o[1], 'aria-pressed': String(own === o[0]), on: { click: function () {
           var off = this.getAttribute('aria-pressed') === 'true';
           $$('button', g).forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
           if (!off) this.setAttribute('aria-pressed', 'true');
-          put(prop, off ? '' : o[0]);
+          var css = also ? also(off ? '' : o[0]) : {};
+          css[prop] = off ? '' : o[0];
+          setStyle(el, css);
         } } }));
       });
       return h('div', { className: 'ed-field', 'data-prop': prop }, [h('span', { textContent: label }), g]);
+    }
+    // A small number box: type, use the arrow keys, or drag its name sideways.
+    function num(label, own, ph, unit, save) {
+      var text = h('input', { className: 'ed-num', value: own, placeholder: ph, 'aria-label': label });
+      function put(v) { v = String(v).trim(); if (/^-?\d*\.?\d+$/.test(v)) v += unit; text.value = v; save(v); }
+      text.addEventListener('change', function () { put(text.value); });
+      text.addEventListener('keydown', function (e) {
+        var d = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+        if (d) { e.preventDefault(); put((parseFloat(text.value || ph) || 0) + d * (e.shiftKey ? 10 : 1)); }
+      });
+      var name = h('span', { textContent: label, title: 'Drag sideways to change', on: { pointerdown: function (e) {
+        e.preventDefault();
+        var x = e.clientX, from = parseFloat(text.value || ph) || 0;
+        name.setPointerCapture(e.pointerId);
+        name.onpointermove = function (ev) { put(Math.round(from + (ev.clientX - x) / (unit ? 2 : 10))); };
+        name.onpointerup = name.onpointercancel = function () { name.onpointermove = name.onpointerup = null; };
+      } } });
+      return h('div', { className: 'ed-numbox' }, [name, text]);
+    }
+    function sideBoxes(prop, min) {
+      return h('div', { className: 'ed-grid2', 'data-prop': prop }, ['top', 'right', 'bottom', 'left'].map(function (s) {
+        var p = prop + '-' + s;
+        return num(s[0].toUpperCase() + s.slice(1), styleOf(el, p), String(Math.round(parseFloat(now.getPropertyValue(p)) || 0)), 'px', function (v) { put(p, min === 0 && parseFloat(v) < 0 ? '0px' : v); });
+      }));
+    }
+    function list(label, prop, opts) {
+      var own = styleOf(el, prop);
+      return field(label, h('select', { className: 'ed-select', 'data-prop': prop, on: { change: function () { put(prop, this.value); } } }, opts.map(function (o) { return h('option', { value: o[1], textContent: o[0], selected: o[1] === own }); })));
+    }
+    // Ask AI, about this selection: fill it, change only this, or change everything in it.
+    function askAi() {
+      var spot = $('[data-e-box]', el), all = words ? [['edit', 'Its words'], ['style', 'Its look']] : kind === 'm' ? [['style', 'Its look']]
+        : empty ? [['in', 'Fill it']] : [['style', 'Only this'], ['replace', 'Everything inside'], ['edit', 'Only the words'], ['in', 'Add inside']];
+      if (TEXT_ONLY) all = [['edit', 'Its words']];
+      var mode = aiMode && all.some(function (a) { return a[0] === aiMode; }) ? aiMode : empty ? 'in' : words ? 'edit' : kind === 'm' ? 'style' : 'replace';
+      var seg = h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'What AI may change' }, all.map(function (a) {
+        return h('button', { type: 'button', textContent: a[1], 'aria-pressed': String(a[0] === mode), on: { click: function () { mode = aiMode = a[0]; $$('button', seg).forEach(function (b) { b.setAttribute('aria-pressed', 'false'); }); this.setAttribute('aria-pressed', 'true'); hint(); } } });
+      }));
+      var ask = h('textarea', { rows: 2, 'aria-label': 'Ask AI', on: { keydown: function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } } } });
+      function hint() { ask.placeholder = { edit: 'e.g. shorter and friendlier', style: 'e.g. dark background, more space, rounded', replace: 'e.g. two columns, photo on the left', in: 'What should go here? e.g. three price cards' }[mode]; }
+      function run() { openAi(mode === 'in' && empty && spot ? spot : el, mode, ask.value.trim() || (mode === 'edit' ? 'Improve the words, keeping the same meaning.' : '')); }
+      hint();
+      return h('div', { className: 'ed-askai' }, [h('strong', {}, [ico('spark'), empty ? 'Fill this with AI' : 'Change with AI']), all.length > 1 ? seg : null, ask,
+        h('button', { type: 'button', className: 'ed-btn ed-btn--gold', textContent: empty ? 'Fill' : 'Go', on: { click: run } })]);
     }
     // The site's own colours first, so a page keeps its palette (and its dark theme).
     function colour(label, prop) {
@@ -2034,7 +2686,6 @@
     var scope = h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'Which screens' }, [[false, 'All screens'], [true, 'Phones only']].map(function (o) {
       return h('button', { type: 'button', textContent: o[1], 'aria-pressed': String(phoneMode() === o[0]), on: { click: function () { phoneOnly = o[0]; openDesign(); } } });
     }));
-    var sides = ['top', 'right', 'bottom', 'left'];
     var details = detailFields(el);
     var media = [
       kind === 'm' && tool('Replace image', 'Upload another picture, or change its description', function () { openImage(el); }),
@@ -2043,26 +2694,41 @@
       tool('Edit HTML', 'Change this block’s HTML by hand', function () { openAi(el); })
     ].filter(Boolean);
     var fresh = !$('.ed-drawer') && top == null;
-    panel = drawer('Design', [bc].concat(TEXT_ONLY ? [] : [scope, phoneMode() && h('p', { className: 'ed-note', textContent: 'Style changes below apply to screens up to 700 px wide.' })], [
-      details.length && group('Details', true, details)
+    var o = offsetOf(el), fieldEl = !!el.closest('[data-field]');
+    panel = side([bc, shell ? askAi() : null].concat(formPanel(el, group)).concat(TEXT_ONLY ? [] : [scope, phoneMode() && h('p', { className: 'ed-note', textContent: 'Style changes below apply to screens up to 700 px wide.' })], [
+      details.length && !fieldEl && group('Details', true, details)
     ], TEXT_ONLY ? [] : [
       group('Text', kind === 't', [slide('Size', 'font-size'),
         choose('Align', 'text-align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]),
+        list('Font', 'font-family', FONTS),
         choose('Weight', 'font-weight', [['300', 'Light'], ['400', 'Normal'], ['600', 'Semi'], ['700', 'Bold']]),
         choose('Line height', 'line-height', [['1.1', 'Tight'], ['1.4', 'Normal'], ['1.7', 'Loose']]),
+        choose('Letters', 'text-transform', [['none', 'Aa'], ['uppercase', 'AA'], ['lowercase', 'aa']]),
         colour('Colour', 'color')]),
-      box && kind !== 't' && group('Layout', true, [
-        choose('Arrange', 'display', [['block', 'Stack'], ['flex', 'Row'], ['grid', 'Grid']]),
+      (box || el.hasAttribute('data-e-box')) && kind !== 't' && group('Layout', true, [
+        choose('Arrange', 'display', [['block', 'Stack'], ['flex', 'Row'], ['grid', 'Grid']], function (v) { return v === 'flex' ? { 'flex-wrap': 'wrap' } : { 'flex-wrap': '' }; }),
         choose('Columns', 'grid-template-columns', [1, 2, 3, 4].map(function (c) { return ['repeat(' + c + ', minmax(0px, 1fr))', String(c), c + ' column' + (c > 1 ? 's' : '') + ' (with Grid)']; })),
         slide('Gap', 'gap'),
         choose('Across', 'justify-content', [['flex-start', 'Start'], ['center', 'Centre'], ['flex-end', 'End'], ['space-between', 'Spread']]),
         choose('Up and down', 'align-items', [['start', 'Top'], ['center', 'Middle'], ['end', 'Bottom'], ['stretch', 'Fill']])]),
       group('Size', false, [slide('Width', 'width', '%'), slide('Widest', 'max-width'), slide('Shortest height', 'min-height'),
         choose('Place', 'margin-inline', [['0px auto', 'Left'], ['auto', 'Centre'], ['auto 0px', 'Right']])]),
-      group('Space inside', false, sides.map(function (s) { return slide(s[0].toUpperCase() + s.slice(1), 'padding-' + s); })),
-      group('Space outside', false, sides.map(function (s) { return slide(s[0].toUpperCase() + s.slice(1), 'margin-' + s); })),
+      group('Space inside', !!shell && kind === 'i', [sideBoxes('padding', 0)]),
+      group('Space outside', false, [sideBoxes('margin')]),
+      group('Position', isFree(el), [
+        h('div', { className: 'ed-field' }, [h('span', { textContent: 'Dragging it' }), h('div', { className: 'ed-seg', role: 'group', 'aria-label': 'How it moves' }, [[false, 'Reorders'], [true, 'Moves freely']].map(function (m) {
+          return h('button', { type: 'button', textContent: m[1], 'aria-pressed': String(isFree(el) === m[0]), on: { click: function () { freeKey = m[0] ? keyOf(el) : null; if (!m[0]) setOffset(el, 0, 0); openDesign(); } } });
+        }))]),
+        h('div', { className: 'ed-grid2' }, [
+          num('X', o[0] ? o[0] + 'px' : '', '0', 'px', function (v) { setOffset(el, parseFloat(v) || 0, offsetOf(el)[1]); }),
+          num('Y', o[1] ? o[1] + 'px' : '', '0', 'px', function (v) { setOffset(el, offsetOf(el)[0], parseFloat(v) || 0); }),
+          num('Turn', styleOf(el, 'rotate'), '0', 'deg', function (v) { put('rotate', parseFloat(v) ? v : ''); }),
+          num('Layer', styleOf(el, 'z-index'), 'auto', '', function (v) { v = /^-?\d+$/.test(v) ? v : ''; setStyle(el, { 'z-index': v, position: v ? 'relative' : '' }); })
+        ]),
+        h('p', { className: 'ed-note', textContent: 'Moving freely keeps the gap it leaves. Check the phone view after: you can place it differently there.' })]),
       group('Look', false, [colour('Background', 'background-color'), slide('Rounded corners', 'border-radius'),
         choose('Border', 'border', [['1px solid', 'Thin'], ['2px solid', 'Medium'], ['4px solid', 'Thick']]),
+        list('See-through', 'opacity', [['Solid', ''], ['90%', '0.9'], ['75%', '0.75'], ['50%', '0.5'], ['25%', '0.25']]),
         choose('Shadow', 'box-shadow', [['0 2px 8px rgba(0, 0, 0, 0.18)', 'Soft'], ['0 12px 32px rgba(0, 0, 0, 0.28)', 'Deep']]),
         choose('Show', 'display', [['none', 'Hide']])]),
       h('p', { className: 'ed-ai-run' }, media),
@@ -2075,6 +2741,21 @@
     if (fresh && innerWidth <= 700) bring(el);
     if (top) $('.ed-drawer__body', panel).scrollTop = top;
     function tie() { panel.classList.add('ed-design'); }
+    function side(nodes) {
+      if (!shell) return drawer('Design', nodes);
+      shell.right.replaceChildren(h('div', { className: 'ed-drawer__body' }, nodes.filter(Boolean)));
+      return shell.right;
+    }
+  }
+  var aiMode = null;
+  function nothingSelected() {
+    var tips = (GUIDE[PAGE] || []).map(function (t) {
+      var target = t[1] && $(t[1]);
+      return h('li', {}, [h('span', { textContent: t[0] }), target && tool('Show me', 'Scroll to it', function () { showMe(target); })]);
+    });
+    return [h('h2', { textContent: pageLabel(PAGE) }), h('p', { className: 'ed-note', textContent: TEXT_ONLY ? 'A translated page: click any text to change its words. The layout follows the original page.' : 'Click anything on the page to change it. Nothing is published until you Save.' }),
+      TEXT_ONLY ? null : h('p', { className: 'ed-ai-run' }, [tool('+ Section', 'Add a new section', function () { openSections(sectionSpot()); }), FORMS && tool('+ Form', 'Add a new form', function () { openSections(sectionSpot(), 'Forms'); }), NEW_PAGES && tool('+ Page', 'Make a new page', newPage)]),
+      tips.length ? h('h3', { textContent: 'Good to know' }) : null, tips.length ? h('ul', { className: 'ed-guide' }, tips) : null].concat(pageFields());
   }
   var colourNames = null;
   function siteColours() {
@@ -2114,17 +2795,6 @@
     f.click();
   }
 
-  /* Phone and tablet: the real page in a narrow frame, with this same editor running inside it. */
-  function openDevice(w, name) {
-    syncUnits();
-    var fr = h('iframe', { src: location.pathname, title: name + ' view', style: 'width:' + w + 'px' });
-    fr.name = 'ed-device';
-    var box = h('div', { className: 'ed-device', 'data-ed-ui': '' }, [
-      h('p', {}, [h('strong', { textContent: name + ' · ' + w + ' px' }), h('span', { textContent: w <= 700 ? 'Edit right here. Style changes made in this view apply to phones only.' : 'Edit right here.' }),
-        tool('Back to desktop', 'Your edits are kept', function () { box.remove(); keepPlace(); location.reload(); })]), fr]);
-    document.body.append(box);
-  }
-
   // Undo and redo replay the draft on a fresh page: come back to the same spot with the same block selected.
   function keepPlace() {
     try { sessionStorage.setItem('ed-place', JSON.stringify({ p: PAGE, y: scrollY, k: pinned && keyOf(pinned), d: !!panel })); } catch (e) { /* storage off */ }
@@ -2139,9 +2809,22 @@
       if (el) { reveal(el); select(el, true); if (s.d) openDesign(); }
     } catch (e) { /* storage off */ }
   }
-  function onCanvasKey(e) {                            // true when handled; never while typing
+  function onCanvasKey(e, fromPanel) {                            // true when handled; never while typing
     var mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
-    if (!editing || !pinned || TEXT_ONLY || e.target.closest('[data-ed-ui]')) return false;
+    if (!editing || TEXT_ONLY || (!fromPanel && e.target.closest('[data-ed-ui]'))) return false;
+    if (shell && !mod && !e.altKey && !e.shiftKey) {
+      var t = { v: 'select', t: 'text', i: 'image', b: 'box', s: 'section', f: 'form', a: 'more' }[key];
+      if (t && toolBtns[t]) { toolBtns[t].click(); return true; }
+      if (key === '\\') { shell.root.classList.toggle('ed-focus'); return true; }
+    }
+    if (!pinned) return false;
+    var arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (arrow && !mod && !e.altKey && isFree(pinned)) { var o = offsetOf(pinned), by = e.shiftKey ? 10 : 1; setOffset(pinned, o[0] + arrow[0] * by, o[1] + arrow[1] * by); if (panel) openDesign(); return true; }
+    if (e.key === 'Enter' && !mod && !(fromPanel && e.target.closest('button'))) {
+      if (kindOf(keyOf(pinned)) === 't') { window.focus(); pinned.focus(); getSelection().selectAllChildren(pinned); return true; }
+      var kid = $$('[data-e]', pinned).filter(function (n) { return srcEl(keyOf(n)) && n.getClientRects().length; })[0];
+      if (kid) { select(kid, true); return true; }
+    }
     if (e.key === 'Escape') { var p = pinned.parentElement.closest('[data-e]'); if (p && srcEl(keyOf(p))) select(p, true); else unselect(); return true; }
     if (e.key === 'Delete' || e.key === 'Backspace') { del(pinned); return true; }
     if (mod && key === 'd') { dup(pinned); return true; }
@@ -2453,7 +3136,8 @@
     ['edit', 'Rewrite its words (keep the layout)'],
     ['replace', 'Redesign it (layout may change)'],
     ['in', 'Build new content inside it'],
-    ['after', 'Add a new block after it']
+    ['after', 'Add a new block after it'],
+    ['style', 'Change only its look (what is inside stays)']
   ];
   // Starter kits: a whole first draft for an empty canvas, picked as-is or adapted by the AI. Inline
   // styles on the blank page's CSS variables (with fallbacks), so they read well on any site, and
@@ -2468,11 +3152,20 @@
       "html": "<section data-e='i0'><p data-e='t0' style='color:var(--accent,#2f5fd0);font-weight:600'>Since 2011</p><h1 data-e='t0'>Bread, slowly</h1><p data-e='t0' style='font-size:1.2em;color:var(--muted,#6b675f);max-width:36em'>Four loaves, two pastries, one oven. We open at seven and stop when the shelves are empty.</p></section><section data-e='i0'><h2 data-e='t0'>This week</h2><div data-e-list='' style='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px'><article data-e='i0' style='padding:24px;border:1px solid rgba(0,0,0,.12);border-radius:var(--radius,14px)'><h3 data-e='t0'>Country sourdough</h3><p data-e='t0'>Three days, one starter, a dark crust.</p></article><article data-e='i0' style='padding:24px;border:1px solid rgba(0,0,0,.12);border-radius:var(--radius,14px)'><h3 data-e='t0'>Seeded rye</h3><p data-e='t0'>Caraway, linseed and a close crumb.</p></article></div></section><section data-e='i0'><h2 data-e='t0'>Opening hours</h2><ul data-e-list=''><li data-e='t0'>Tuesday to Friday, 7am to 3pm</li><li data-e='t0'>Saturday, 7am to 1pm</li><li data-e='t0'>Sunday and Monday, closed</li></ul></section>" }
   ]/*end*/;
 
-  async function openAi(target, mode) {
+  function cssLines(css) {
+    return Object.keys(css || {}).filter(function (p) { return /^[a-z-]+$/.test(p) && !/^(behavior|-moz-binding)$/.test(p) && !/url\(|expression/i.test(css[p]); }).map(function (p) { return p + ': ' + cleanCss(css[p]) + ';'; }).join('\n');
+  }
+  function cssFrom(text) {
+    var o = {};
+    String(text).split(/;|\n/).forEach(function (l) { var i = l.indexOf(':'), p = l.slice(0, i).trim().toLowerCase(); if (i > 0 && /^[a-z-]+$/.test(p)) o[p] = l.slice(i + 1).trim(); });
+    return o;
+  }
+  async function openAi(target, mode, ask) {
     if (!src) return;                                         // still loading, or the page can't be edited
     syncUnits();
     stopPicking();
     if (aiPanel) aiPanel.remove();
+    $$('.ed-ai-on').forEach(function (n) { n.classList.remove('ed-ai-on'); });
     await aiMigrate();
     var t = target || aiDefaultTarget();
     var s = aiSettings(), pid = s.provider, p = AI_PROVIDERS[pid];
@@ -2535,6 +3228,7 @@
     var promptIn = h('textarea', { rows: 3, 'data-ai': 'prompt', on: { keydown: function (e) {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); generate(); }
     } } });
+    if (ask) promptIn.value = ask;
     var preview = h('div', { className: 'ed-ai-render', hidden: true });
     var htmlIn = h('textarea', { rows: 7, 'data-ai': 'html', spellcheck: false, placeholder: 'The HTML that Apply puts on the page. Edit it by hand if you like.',
       on: { input: function () { setResult(this.value, true); } } });
@@ -2562,6 +3256,7 @@
         in: t && t.hasAttribute('data-e-canvas') && !t.children.length
           ? 'Describe the page, or its first section, e.g. “a hero for a pottery studio: big headline, one line, a button to book a class”'
           : 'What to build here, e.g. “three pricing cards” or “an FAQ with four questions”',
+        style: 'How should it look? e.g. “dark background, more space, rounded corners”',
         after: 'What comes next, e.g. “a short testimonial from a customer”'
       }[m];
     }
@@ -2569,6 +3264,11 @@
     function setResult(html, typed) {
       result = html;
       if (!typed) htmlIn.value = html;
+      if (modeSel.value === 'style') {
+        var c = srcEl(keyOf(t)).cloneNode(true);
+        c.style.cssText = cssText(cssFrom(html), c.getAttribute('style'));
+        html = c.outerHTML;
+      }
       preview.innerHTML = aiSanitize(html, modeSel.value === 'edit' ? 'clean' : 'section');
       $$('[data-e]', preview).forEach(function (n) { n.removeAttribute('data-e'); });   // never mistaken for the real blocks
       preview.hidden = !html.trim();
@@ -2584,6 +3284,7 @@
       note.textContent = 'Writing…';
       await aiSetKey(pid, keyIn.value.trim());
       setModel(modelCustom.value.trim() || modelSel.value || p.defaultModel);
+      if (m === 'replace' && ($('form, iframe, script', sk) || sk.matches('form, iframe'))) { running = false; note.textContent = 'This holds a form or a player, which AI can’t rebuild. Pick a part of it, or choose “Change only its look”.'; return; }
       var where = '\nIt sits at: ' + crumbs(t) + '\n\nThe element:\n' + sk.outerHTML.slice(0, 6000);
       var json = '\nReturn JSON only, in the form {"html": "…"}. Mark editable text elements data-e="t0" (list items data-e="i0").';
       var ask = {
@@ -2591,11 +3292,13 @@
           '\nReturn only the new inner HTML (nothing wrapped around the whole element, no markdown fences).' + where,
         replace: 'Redesign the HTML element below. Write its complete replacement: one or more top-level elements that take its place, same purpose unless told otherwise.\nInstruction: ' + inst + json + where,
         in: 'Write new HTML to put INSIDE the element below, after what it already contains (if anything): one or more top-level elements that are direct children of it.\nInstruction: ' + inst + json + where,
+        style: 'Change only the look of the HTML element below, with inline CSS on that one element. Its content and children stay as they are. Prefer the site’s custom properties (var(--…)); keep it responsive.\nInstruction: ' + inst +
+          '\nReturn JSON only, in the form {"css": {"background-color": "…", "padding": "…"}}: just the properties to change; an empty string removes one.\nIts computed colours: text ' + getComputedStyle(t).color + ', background ' + getComputedStyle(t).backgroundColor + where,
         after: 'Write new HTML to insert right AFTER the element below, as its sibling: one or more top-level elements that fit there.\nInstruction: ' + inst + json + where
       }[m];
       try {
         var out = await aiAsk(buildDesignContext(), ask, { json: m !== 'edit', maxTokens: m === 'edit' ? 4000 : 12000 });
-        var html = m === 'edit' ? aiSanitize(out, 'text') : aiSanitize(out && out.html, 'section');
+        var html = m === 'style' ? cssLines(out && out.css) : m === 'edit' ? aiSanitize(out, 'text') : aiSanitize(out && out.html, 'section');
         if (!html || !html.trim()) throw new Error('The model returned empty content. Try again.');
         if (m === 'edit' && !aiSameKeys(sk, html)) throw new Error('That would have changed the block’s structure, so it was left alone. Try again, or choose “Redesign it”.');
         setResult(html);
@@ -2619,7 +3322,8 @@
         if (result == null || !result.trim()) throw new Error('Generate something first (or use Edit HTML).');
         var m = modeSel.value, k = t && keyOf(t), sk = srcEl(k);
         if (!sk) throw new Error(t ? 'That block is gone. Pick another.' : 'Pick a block on the page first (Pick on page).');
-        if (m === 'edit') {
+        if (m === 'style') { setStyle(t, cssFrom(result)); if (panel) openDesign(); }
+        else if (m === 'edit') {
           var html = aiSanitize(result, 'clean');
           if (!aiSameKeys(sk, html)) throw new Error('That changes which parts are editable. Choose “Redesign it” to change the layout.');
           commit({ t: 'text', id: 'text:' + k, k: k, html: html });
@@ -2688,7 +3392,7 @@
       var r = panel.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
       head.setPointerCapture(e.pointerId);
       function mv(ev) {
-        aiPos = [Math.max(0, Math.min(ev.clientX - dx, innerWidth - 80)), Math.max(0, Math.min(ev.clientY - dy, innerHeight - 40))];
+        aiPos = [Math.max(0, Math.min(ev.clientX - dx, UI.defaultView.innerWidth - 80)), Math.max(0, Math.min(ev.clientY - dy, UI.defaultView.innerHeight - 40))];
         place();
       }
       function up() { head.removeEventListener('pointermove', mv); head.removeEventListener('pointerup', up); }
@@ -2697,76 +3401,95 @@
     });
     function place() { if (aiPos) { panel.style.left = aiPos[0] + 'px'; panel.style.top = aiPos[1] + 'px'; panel.style.right = panel.style.bottom = 'auto'; } }
     place();
-    document.body.append(panel);
+    UI.body.append(panel);
     if (mode) modeSel.value = mode;
     else if (t && t.hasAttribute('data-e-canvas')) modeSel.value = 'in';
     if (t) setTarget(t); else note.textContent = 'Pick a block on the page to work on.';
     (keyIn.value || serverKey(pid) ? promptIn : keyIn).focus();
+    if (ask) { if (keyIn.value || serverKey(pid)) generate(); else note.textContent = 'Choose an AI and add its key once, then press Generate.'; }
   }
 
   // A new, empty page: this page's <head> and shared blocks (header, footer) around an empty canvas
   // that the AI (or + / paste) fills. Saved at once, so it opens and edits like any other page.
-  async function newPage() {
-    var name = (prompt('Name of the new page, e.g. “Workshops”. Its address becomes /workshops.') || '').trim();
-    if (!name) return;
-    var file = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) + '.html';
-    if (file === '.html' || file === 'admin.html' || PAGES.indexOf(file) >= 0) return alert('“' + file + '” is taken. Pick another name.');
+  function newPage() {
+    var name = h('input', { placeholder: 'Workshops' }), where = h('small', { textContent: 'Its address is made from the name.' });
+    name.addEventListener('input', function () { where.textContent = 'Address: /' + pageSlug(name.value); });
+    var from = h('select', { className: 'ed-select' }, [h('option', { value: '', textContent: 'An empty page' }), h('option', { value: 'copy', textContent: 'A copy of this page (' + pageLabel(PAGE) + ')' })]);
+    if (TEXT_ONLY) return alert('Open an original page first: translations are made from those.');
+    modal('New page', [
+      h('label', { className: 'ed-field' }, [h('span', { textContent: 'Name' }), name, where]),
+      h('label', { className: 'ed-field' }, [h('span', { textContent: 'Start from' }), from]),
+      h('p', { className: 'ed-note', textContent: 'The page is published right away, with the same header and footer. Nothing links to it until you add a link, for example in the menu.' })
+    ], function () { return makePage(name.value.trim(), from.value === 'copy'); });
+    name.focus();
+  }
+  function pageSlug(name) { return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60); }
+  async function makePage(name, copy) {
+    var file = pageSlug(name) + '.html';
+    if (file === '.html') throw new Error('Give the page a name, in Latin letters or numbers.');
+    if (file === 'admin.html' || PAGES.indexOf(file) >= 0) throw new Error('“' + file + '” is taken. Pick another name.');
+    syncUnits();
     var d = parseHtml(serialize(src)), keep = GLOBAL_BLOCKS.join(',');
-    Array.prototype.slice.call(d.body.children).forEach(function (n) {
-      if (n.tagName !== 'SCRIPT' && !(keep && n.matches(keep))) n.remove();
+    if (!copy) Array.prototype.slice.call(d.body.children).forEach(function (n) {
+      if (n.tagName !== 'SCRIPT' && !(keep && n.matches(keep)) && !n.hasAttribute('data-component')) n.remove();
     });
+    if (!copy) blankMain();
+    function blankMain() {
     var main = d.createElement('main');
     main.setAttribute('data-e', 'i1'); main.setAttribute('data-e-list', ''); main.setAttribute('data-e-canvas', '');
     var top = d.body.querySelector(':scope > header');
     if (top) top.after(main); else d.body.prepend(main);
+    main.id = ($('main', src) || {}).id || '';
+    if (!main.id) main.removeAttribute('id');
+    }
     d.title = name;
-    $$('meta[name=description], meta[property="og:description"], meta[property="og:url"]', d).forEach(function (m) { m.remove(); });
+    $$('meta[name=description], meta[property="og:description"], meta[property="og:url"], link[rel=canonical], link[rel=alternate][hreflang]', d).forEach(function (m) { m.remove(); });
     $$('meta[property="og:title"]', d).forEach(function (m) { m.setAttribute('content', name); });
     fixNav(d, file);
+    if (HOOKS.newPage) HOOKS.newPage(d, file, !!copy);     // e.g. drop a body class only the original page needs
     var html = serialize(d);
     refreshBar('Creating ' + file + '…');
     try { await api('save', { files: [{ path: file, content: html }], message: 'New page ' + file }); }
-    catch (e) { refreshBar(); return alert('Could not create the page.\n\n' + e.message); }
+    catch (e) { refreshBar(); throw new Error('Could not create the page. ' + e.message); }
     try { localStorage.setItem(PAGES_KEY, JSON.stringify(myPages().concat(file))); } catch (e) { /* picker just won't list it */ }
-    waitForPublish(file, html, 'Created ' + file + '. It opens by itself when it’s live — build it with AI from the empty canvas.', servedUrl(file));
+    waitForPublish(file, html, 'Created ' + file + '. It opens by itself when it’s live.', servedUrl(file));
   }
   function myPages() { try { return JSON.parse(localStorage.getItem(PAGES_KEY)) || []; } catch (e) { return []; } }
 
   /* -------------------------------------------------------------- styles */
   var css = [
-    ':root{--ed-ink:#1d1a16;--ed-paper:#fbf6ec;--ed-gold:#c98a2e;--ed-line:rgba(0,0,0,.18)}',
-    'body{padding-bottom:64px}',
-    '.ed-bar{position:fixed;inset:auto 0 0 0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 12px;background:var(--ed-ink);color:#f4ead6;font:14px/1.3 system-ui,sans-serif;box-shadow:0 -4px 18px rgba(0,0,0,.25)}',
+    ':root{--ed-ink:#1e1e1e;--ed-paper:#fff;--ed-gold:#0b74de;--ed-line:#dcdcdc;--ed-z:1}',
+    '.ed-classic body{padding-bottom:64px}',
+    '.ed-bar{position:fixed;inset:auto 0 0 0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 12px;background:var(--ed-ink);color:#fff;font:14px/1.3 system-ui,sans-serif;box-shadow:0 -4px 18px rgba(0,0,0,.25)}',
     '.ed-group{display:flex;gap:6px;align-items:center}.ed-end{margin-left:auto}',
-    '.ed-bar--slim{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.ed-bar--slim .ed-group{flex:none;flex-wrap:nowrap}.ed-bar--slim .ed-status{order:9;flex:none!important;max-width:240px;white-space:nowrap}.ed-bar--slim .ed-end{order:-1;margin-left:0}',
     '.ed-status{flex:1 1 180px;opacity:.85;min-width:0}',
     '.ed-btn{font:inherit;font-size:13px;padding:6px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}',
     '.ed-btn:hover:not(:disabled){background:rgba(255,255,255,.18)}.ed-btn:disabled{opacity:.45;cursor:default}',
-    '.ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold);color:#1d1a16;font-weight:600}',
+    '.ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold);color:#fff!important;font-weight:600}.ed-btn--gold:hover:not(:disabled){background:#0962bd}',
     '.ed-format .ed-btn:first-child{font-weight:700}.ed-format .ed-btn:nth-child(2){font-style:italic}',
     '.ed-select{font:inherit;font-size:13px;padding:5px;border-radius:6px;max-width:100%;color:var(--ed-ink);background:#fff}',
-    '.ed-on [contenteditable]{outline:1px dashed rgba(201,138,46,.55);outline-offset:2px;cursor:text}',
+    '.ed-on [contenteditable]{outline:1px dashed rgba(13,127,242,.55);outline-offset:2px;cursor:text}',
     '.ed-on [contenteditable]:hover{outline:1px solid var(--ed-gold)}',
-    '.ed-on [contenteditable]:focus{outline:2px solid var(--ed-gold);background:rgba(255,236,190,.25)}',
+    '.ed-on [contenteditable]:focus{outline:2px solid var(--ed-gold);background:rgba(190,222,255,.25)}',
     '.ed-on [contenteditable]:empty::before{content:"(empty)";opacity:.5}',
     '.ed-on img[data-e]{cursor:pointer}.ed-on img[data-e]:hover{outline:3px solid var(--ed-gold);outline-offset:-3px}',
-    '.ed-on select[id]{cursor:pointer;outline:1px dashed rgba(201,138,46,.8)}',
-    '.ed-on .ed-current,.ed-on .ed-current[style*=contents]>*,.ed-on .dl-grid>.ed-current>*{box-shadow:0 0 0 2px rgba(201,138,46,.5)}',
+    '.ed-on select[id]{cursor:pointer;outline:1px dashed rgba(13,127,242,.8)}',
+    '.ed-on .ed-current,.ed-on .ed-current[style*=contents]>*,.ed-on .dl-grid>.ed-current>*{box-shadow:0 0 0 2px rgba(13,127,242,.5)}',
     '.ed-region{display:block;margin:8px 0;position:relative;z-index:5}',
     '.ed-ov-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;font:13px/1.4 system-ui,sans-serif;color:var(--ed-ink)}',
-    '.ed-ov-bar .ed-btn,.ed-ov-tools .ed-btn,.ed-ov-row .ed-btn{color:#f4ead6;background:var(--ed-ink);border-color:var(--ed-ink)}',
-    '.ed-ov-bar span{background:#fff4d6;padding:4px 8px;border-radius:6px}',
+    '.ed-ov-bar .ed-btn,.ed-ov-tools .ed-btn,.ed-ov-row .ed-btn{color:#fff;background:var(--ed-ink);border-color:var(--ed-ink)}',
+    '.ed-ov-bar span{background:#e8f2ff;padding:4px 8px;border-radius:6px}',
     '.ed-on .ed-ov-item{position:relative}',
     '.ed-ov-tools{position:absolute;top:6px;right:6px;display:flex;gap:2px;z-index:6;opacity:.85}.ed-ov-tools:hover{opacity:1}', // no hover on touch screens
     '.ed-ov-tools .ed-btn,.ed-ov-row .ed-btn{padding:2px 7px}',
     '.ed-ov-row{white-space:nowrap}',
     '.ed-audio{display:block;width:100%;margin:0 0 12px}',
     '.ed-guide{padding-left:18px;margin:0 0 8px}.ed-guide li{margin:0 0 10px}.ed-guide li .ed-btn{margin-left:6px;padding:2px 8px;font-size:12px}',
-    '@keyframes ed-flash{0%,100%{box-shadow:0 0 0 0 rgba(201,138,46,0)}20%,60%{box-shadow:0 0 0 6px rgba(201,138,46,.9)}}',
+    '@keyframes ed-flash{0%,100%{box-shadow:0 0 0 0 rgba(13,127,242,0)}20%,60%{box-shadow:0 0 0 6px rgba(13,127,242,.9)}}',
     '.ed-flash{animation:ed-flash 1.3s ease-in-out 2;border-radius:6px}',
-    '.ed-on [data-audio],.ed-on [data-yt-id]{outline:2px dashed rgba(201,138,46,.8);outline-offset:2px;cursor:pointer}',
+    '.ed-on [data-audio],.ed-on [data-yt-id]{outline:2px dashed rgba(13,127,242,.8);outline-offset:2px;cursor:pointer}',
     '.ed-press .ed-frame *,.ed-press .ed-item{pointer-events:none!important}.ed-frame--low .ed-size--s{display:none}',
-    '.ed-item{position:fixed;z-index:2147483001;display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:8px;background:var(--ed-ink);box-shadow:0 2px 10px rgba(0,0,0,.3);font:13px system-ui,sans-serif;color:#f4ead6;max-width:calc(100vw - 8px)}',
+    '.ed-item{position:fixed;z-index:2147483001;display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:8px;background:var(--ed-ink);box-shadow:0 2px 10px rgba(0,0,0,.3);font:13px system-ui,sans-serif;color:#fff;max-width:calc(100vw - 8px)}',
     '.ed-item .ed-btn{padding:3px 8px}',
     '.ed-modal{border:0;border-radius:12px;padding:20px;width:min(560px,calc(100vw - 32px));background:var(--ed-paper);color:var(--ed-ink);font:15px/1.45 system-ui,sans-serif}',
     '.ed-modal::backdrop{background:rgba(20,15,10,.55)}.ed-modal h2{font:600 18px system-ui,sans-serif;margin:0 0 12px}',
@@ -2785,7 +3508,7 @@
     '.ed-field{display:grid;gap:4px;margin:0 0 12px}.ed-field>span{font-weight:600;font-size:13px}.ed-field small{opacity:.7}',
     '.ed-field input:not([type=checkbox]):not([type=color]),.ed-field textarea{font:14px/1.4 system-ui,sans-serif;padding:7px 8px;border:1px solid var(--ed-line);border-radius:6px;width:100%;box-sizing:border-box;background:#fff;color:var(--ed-ink)}',
     '.ed-field--check{grid-template-columns:1fr auto;align-items:center}',
-    '.ed-placeholder{background:#fff4d6!important}',
+    '.ed-placeholder{background:#e8f2ff!important}',
     '.ed-note{font-size:13px;opacity:.75;margin:8px 0 12px}',
     '.ed-drawer{position:fixed;top:0;right:0;bottom:var(--ed-bar,56px);z-index:2147483002;width:min(460px,100vw);display:flex;flex-direction:column;background:var(--ed-paper);color:var(--ed-ink);font:14px/1.4 system-ui,sans-serif;box-shadow:-6px 0 24px rgba(0,0,0,.25)}',
     '.ed-drawer__head{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--ed-line)}',
@@ -2802,20 +3525,18 @@
     '.ed-size{position:absolute;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--ed-gold);box-sizing:border-box;pointer-events:auto;touch-action:none}.ed-size::after{content:"";position:absolute;inset:-8px}',
     '.ed-size--e{right:-8px;top:calc(50% - 7px);cursor:ew-resize}.ed-size--s{bottom:-8px;left:calc(50% - 7px);cursor:ns-resize}.ed-size--se{right:-8px;bottom:-8px;cursor:nwse-resize}',
     '.ed-grip{cursor:grab;touch-action:none}.ed-dragging,.ed-dragging *{cursor:grabbing!important;user-select:none!important}.ed-lifted{opacity:.4!important}',
-    '.ed-ghost{position:fixed;left:0;top:0;z-index:2147483600;pointer-events:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ed-ink);color:#f4ead6;font:13px system-ui,sans-serif}',
+    '.ed-ghost{position:fixed;left:0;top:0;z-index:2147483600;pointer-events:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ed-ink);color:#fff;font:13px system-ui,sans-serif}',
     '.ed-drop{position:fixed;z-index:2147483500;pointer-events:none;background:var(--ed-gold);border-radius:3px}.ed-drop[hidden]{display:none}',
     'dialog.ed-shown{position:fixed!important;inset:16px 16px 84px!important;margin:auto!important;max-height:calc(100vh - 110px)!important;overflow:auto!important;z-index:2147482000!important;opacity:1!important;transform:none!important;box-shadow:0 0 0 100vmax rgba(20,15,10,.55)}',
     '.ed-lib{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ed-lib .ed-choice{cursor:grab;touch-action:none;min-height:44px;align-items:center}',
-    '.ed-layers,.ed-layers ul{list-style:none;margin:0;padding:0}.ed-layers ul{padding-left:16px;border-left:1px solid var(--ed-line)}.ed-layers summary{display:flex;cursor:pointer}.ed-layers summary::before{content:"▸";width:16px;padding-top:7px}.ed-layers details[open]>summary::before{content:"▾"}.ed-layers li>.ed-layer{margin-left:16px}',
-    '.ed-layer{flex:1;display:flex;justify-content:space-between;gap:8px;min-width:0;text-align:left;font:13px/1.4 system-ui,sans-serif;padding:6px 8px;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer}.ed-layer:hover{background:rgba(0,0,0,.07)}.ed-layer small{opacity:.7}',
     '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
     '.ed-agent{display:grid;gap:10px;align-content:start}.ed-agent p{margin:0}.ed-agent textarea{width:100%;box-sizing:border-box}.ed-agent-ask{font-weight:600}.ed-agent-said{white-space:pre-wrap;overflow-wrap:anywhere}.ed-agent-err:empty{display:none}.ed-agent-err{color:#a3261b!important}.ed-agent-here{display:flex;gap:8px;align-items:baseline}.ed-agent-files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}.ed-agent-files li{display:flex;justify-content:space-between;gap:12px}.ed-agent-files code{overflow-wrap:anywhere}.ed-acts{display:flex;flex-wrap:wrap;gap:8px}',
     '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
     '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',
     '.ed-swatches{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ed-swatches button[data-v],.ed-swatches input[type=color]{width:28px;height:28px;padding:0;border-radius:6px;border:1px solid var(--ed-line);cursor:pointer}.ed-swatches [aria-pressed=true]{outline:2px solid var(--ed-gold);outline-offset:2px}.ed-none{font:12px system-ui,sans-serif;padding:5px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}',
-    '.ed-device{position:fixed;inset:0;z-index:2147483640;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px;background:#2a2622;color:#f4ead6;font:14px system-ui,sans-serif}.ed-device p{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0}.ed-device iframe{flex:1;max-width:100%;border:0;border-radius:14px;background:#fff}',
-    '.ed-ov [hidden],.ed-item [hidden]{display:none!important}',
+    '.ed-ov [hidden],.ed-item [hidden],.ed-item[hidden]{display:none!important}',
+    ':is(.ed-shell,.ed-modal,.ed-ai,.ed-drawer,.ed-menu,.ed-item) :focus-visible{outline:2px solid var(--ed-gold);outline-offset:1px}',
     '.ed-ai-run{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}',
     '.ed-ai-render{border:1px solid var(--ed-line);border-radius:8px;padding:10px;background:#fff;margin:6px 0 12px;max-height:260px;overflow:auto}',
     '.ed-ai{position:fixed;margin:0;padding:0;box-sizing:border-box;right:16px;bottom:72px;z-index:2147483002;width:min(440px,calc(100vw - 16px));max-height:calc(100vh - 90px);display:flex;flex-direction:column;background:var(--ed-paper);color:var(--ed-ink);font:14px/1.4 system-ui,sans-serif;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.35)}',
@@ -2831,11 +3552,42 @@
     '.ed-on .ed-ai-on{outline:2px solid #3a7bd5!important;outline-offset:3px}',
     '.ed-ai [hidden]{display:none!important}',
     '.ed-picking,.ed-picking *{cursor:crosshair!important}',
-    '.ed-on [data-e-canvas]:empty{display:grid;place-items:center;min-height:55vh;margin:16px;border:2px dashed var(--ed-gold);border-radius:12px;cursor:pointer;background:rgba(255,236,190,.15)}',
-    '.ed-on [data-e-canvas]:empty::before{content:"Empty canvas \\2014  click to build this page with AI or a starter kit";font:16px system-ui,sans-serif;color:#8a6420}',
-    '@media (max-width:700px){body{padding-bottom:170px}.ed-status{order:9;flex-basis:100%}.ed-end{margin-left:0}.ed-drawer{top:auto;left:0;width:auto;height:52vh;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.25)}.ed-ai{left:8px;right:8px;bottom:8px;width:auto;max-height:70vh}}'
+    '.ed-on [data-e-canvas]:empty{display:grid;place-items:center;min-height:55vh;margin:16px;border:2px dashed var(--ed-gold);border-radius:12px;cursor:pointer;background:rgba(190,222,255,.15)}',
+    '.ed-on [data-e-canvas]:empty::before{content:"Empty canvas \\2014  click to build this page with AI or a starter kit";font:16px system-ui,sans-serif;color:#0a5fb8}',
+    '@media (max-width:700px){.ed-classic body{padding-bottom:170px}.ed-status{order:9;flex-basis:100%}.ed-end{margin-left:0}.ed-drawer{top:auto;left:0;width:auto;height:52vh;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.25)}.ed-ai{left:8px;right:8px;bottom:8px;width:auto;max-height:70vh}}',
+    // shared by both layouts
+    '.ed-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.ed-i{display:inline-flex;width:16px;height:16px;flex:none}.ed-i svg{display:block;width:16px;height:16px}.ed-words{display:inline-flex;gap:2px}.ed-words[hidden]{display:none!important}.ed-words .ed-btn:first-child{font-weight:700}.ed-words .ed-btn:nth-child(2){font-style:italic}',
+    '.ed-btn--i{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:6px}',
+    '.ed-menu{position:fixed;z-index:2147483646;min-width:210px;max-height:calc(100vh - 8px);overflow:auto;padding:6px;border-radius:10px;background:#1e1e1e;color:#fff;font:13px/1.3 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.3)}.ed-menu button{display:flex;justify-content:space-between;gap:24px;width:100%;min-height:0;margin:0;padding:7px 10px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.ed-menu button:hover,.ed-menu button:focus-visible{background:var(--ed-gold);outline:0}.ed-menu small{opacity:.65}.ed-menu hr{border:0;border-top:1px solid #444;margin:6px 4px}',
+    '.ed-layers{font:12px/1.3 system-ui,sans-serif}.ed-layer{position:relative;display:flex;align-items:center;gap:6px;height:30px;padding:0 6px 0 calc(4px + var(--d)*14px);border-radius:6px;cursor:default;user-select:none;touch-action:pan-y;outline:0}.ed-layer:hover{background:#f2f2f2}.ed-layer:focus-visible{box-shadow:inset 0 0 0 2px var(--ed-gold)}.ed-layer[aria-selected=true]{background:#dcebff}.ed-layer>.ed-i{opacity:.6}.ed-layer__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ed-layer small{opacity:.6;font-size:11px}.ed-layer input{flex:1;min-width:0;font:inherit;padding:3px 5px;border:1px solid var(--ed-gold);border-radius:4px}',
+    '.ed-caret,.ed-eye{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:24px;margin:0;padding:0;border:0;background:none;color:inherit;cursor:pointer}.ed-caret .ed-i{transition:transform .12s}[aria-expanded=true]>.ed-caret .ed-i{transform:rotate(90deg)}.ed-eye{width:24px;opacity:0}.ed-layer:hover .ed-eye,.ed-eye:focus-visible,.ed-eye[aria-pressed=true]{opacity:.8}@media (hover:none){.ed-eye{opacity:.6}}',
+    '.ed-drop--in{background:rgba(13,127,242,.14);outline:2px solid var(--ed-gold);outline-offset:-2px}',
+    '.ed-plus{position:fixed;z-index:2147482400;height:0;border-top:calc(2px*var(--ed-z)) solid var(--ed-gold);pointer-events:none}.ed-plus[hidden]{display:none}.ed-plus button{position:absolute;left:50%;top:0;transform:translate(-50%,-50%) scale(var(--ed-z));pointer-events:auto;margin:0;padding:6px 14px;border:0;border-radius:99px;background:var(--ed-gold);color:#fff;font:600 13px/1.2 system-ui,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}',
+    '.ed-on [data-e-box]:empty{min-height:96px;border-radius:8px;outline:1px dashed rgba(13,127,242,.6);outline-offset:-1px;display:grid!important;place-items:center;background:rgba(13,127,242,.05)}.ed-on [data-e-box]:empty::before{content:"Empty. Drop something here, or ask AI to fill it";padding:8px;font:calc(13px*var(--ed-z))/1.4 system-ui,sans-serif;color:#0b74de;text-align:center}',
+    '.ed-arming,.ed-arming *{cursor:crosshair!important}.ed-dims{display:none}',
+    '.ed-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 10px}.ed-numbox{display:flex;align-items:center;border:1px solid var(--ed-line);border-radius:6px;background:#fff;min-width:0}.ed-numbox span{flex:none;width:46px;padding:0 0 0 8px;font-size:12px;color:#666;cursor:ew-resize;user-select:none;touch-action:none}.ed-numbox .ed-num{flex:1;width:100%;min-width:0;border:0;background:none;text-align:right}.ed-numbox:focus-within{border-color:var(--ed-gold)}',
+    '.ed-chips{display:flex;flex-wrap:wrap;gap:6px}.ed-chips button{margin:0;font:12px/1.2 system-ui,sans-serif;padding:6px 9px;border:1px solid var(--ed-line);border-radius:99px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-chips button:hover{border-color:var(--ed-gold)}',
+    '.ed-askai{display:grid;gap:8px;margin:0 0 12px;padding:10px;border-radius:10px;background:#eef5ff}.ed-askai strong{display:flex;gap:6px;align-items:center;font-size:13px}.ed-askai textarea{font:13px/1.4 system-ui,sans-serif;width:100%;min-height:0;box-sizing:border-box;padding:7px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);resize:vertical}.ed-askai .ed-seg{margin:0}.ed-askai .ed-btn{justify-self:end}',
+    '.ed-modal--wide{width:min(960px,calc(100vw - 32px))}.ed-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;max-height:62vh;overflow:auto;padding:2px}.ed-pick{display:grid;gap:8px;align-content:start;margin:0;padding:8px;border:1px solid var(--ed-line);border-radius:10px;background:#fff;color:var(--ed-ink);font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pick:hover,.ed-pick:focus-visible{border-color:var(--ed-gold);box-shadow:0 0 0 1px var(--ed-gold);outline:0}',
+    '.ed-thumb{position:relative;display:block;height:120px;overflow:hidden;border-radius:6px;background:var(--ed-thumb,#f5f5f5);pointer-events:none}.ed-thumb--ai{display:grid;place-items:center;color:var(--ed-gold)}.ed-thumb__in{position:absolute;left:0;top:0;width:1200px;transform:scale(var(--s,.17));transform-origin:0 0;text-align:left}.ed-thumb__in [data-e-box]:empty,.ed-thumb__in div:empty:not([aria-hidden]){min-height:340px;border:6px dashed #9bbbe0;border-radius:24px}',
+    // the workspace, in the window
+    '.ed-shell-on{overflow:hidden!important}.ed-shell-on>body{padding:0!important;overflow:hidden!important}.ed-shell-on>body>:not([data-ed-ui]){display:none!important}',
+    '.ed-shell{position:fixed;inset:0;z-index:2147482000;display:grid;grid-template:48px minmax(0,1fr)/248px minmax(0,1fr) 296px;background:#ececec;color:var(--ed-ink);font:13px/1.4 system-ui,sans-serif;letter-spacing:normal;text-align:left}.ed-top{grid-column:1/-1;background:#fff;border-bottom:1px solid var(--ed-line);z-index:2}',
+    '.ed-side{background:#fff;min-height:0;display:flex;flex-direction:column}.ed-left{border-right:1px solid var(--ed-line)}.ed-right{border-left:1px solid var(--ed-line);width:auto!important}.ed-side__body,.ed-right .ed-drawer__body{flex:1;min-height:0;overflow:auto;padding:10px 12px 40px;overscroll-behavior:contain}.ed-left .ed-side__body{padding:8px}.ed-side h2{font:600 15px/1.3 system-ui,sans-serif;margin:4px 0 8px}.ed-side h3{font:600 12px/1.3 system-ui,sans-serif;margin:16px 0 8px}',
+    '.ed-stage{grid-row:2;grid-column:2;overflow:auto;box-sizing:border-box;min-width:0}.ed-board{margin:0 auto;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12),0 6px 24px rgba(0,0,0,.08);overflow:hidden;overflow:clip}.ed-board iframe{display:block;border:0;max-width:none;transform-origin:0 0;background:#fff}',
+    '.ed-previewing,.ed-focus{grid-template-columns:0 minmax(0,1fr) 0}.ed-previewing .ed-side,.ed-focus .ed-side{visibility:hidden;overflow:hidden;border:0}.ed-previewing .ed-tools{visibility:hidden}.ed-wait .ed-side{pointer-events:none;opacity:.6}',
+    '.ed-bar--top{position:static;height:100%;box-sizing:border-box;flex-wrap:nowrap;gap:10px;padding:0 10px;background:none;color:var(--ed-ink);font-size:13px;box-shadow:none}.ed-bar--top .ed-btn{border-color:transparent;background:none;min-height:32px;margin:0}.ed-bar--top .ed-btn:hover:not(:disabled){background:#f0f0f0}.ed-bar--top [aria-pressed=true]{background:#dcebff!important;color:#0a5fb8}.ed-bar--top .ed-btn--gold{background:var(--ed-gold)}.ed-bar--top .ed-btn--gold:hover:not(:disabled){background:#0962bd}.ed-bar--top .ed-status{flex:0 1 auto;font-size:12px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ed-bar--top .ed-select{border:1px solid transparent;background:none;height:32px;flex:none}.ed-bar--top .ed-group{gap:2px;flex:none}.ed-bar--top .ed-start{flex:1 1 0;min-width:0}.ed-bar--top .ed-end{flex:1 1 0;justify-content:flex-end;margin:0;gap:4px}.ed-pagename{max-width:160px;overflow:hidden;text-overflow:ellipsis}.ed-tools .ed-btn{min-width:34px}',
+    '.ed-tabs{display:flex;gap:2px;padding:8px 8px 0}.ed-tabs button{margin:0;flex:1;padding:6px;border:0;border-radius:6px;background:none;color:#666;font:600 12px/1.3 system-ui,sans-serif;cursor:pointer}.ed-tabs button:hover{background:#f2f2f2}.ed-tabs [aria-selected=true]{background:#ededed;color:var(--ed-ink)}',
+    '.ed-pagerow{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:7px 8px;border:0;border-radius:6px;background:none;color:inherit;font:13px/1.3 system-ui,sans-serif;text-align:left;cursor:pointer}.ed-pagerow:hover{background:#f2f2f2}.ed-pagerow[aria-current=true]{background:#dcebff;font-weight:600}.ed-pagerow span:not(.ed-i){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.ed-pagerow small{color:#0a5fb8}.ed-wide{width:100%}.ed-side .ed-btn{color:var(--ed-ink);border-color:var(--ed-line);background:#fff}.ed-side .ed-btn:hover{border-color:var(--ed-gold)}.ed-side .ed-btn--gold{background:var(--ed-gold);border-color:var(--ed-gold)}',
+    '.ed-right .ed-slide{grid-template-columns:78px minmax(0,1fr) 58px;font-size:12px}.ed-right .ed-field>span{font-size:12px;font-weight:500;color:#555}.ed-right .ed-select{width:100%;border:1px solid var(--ed-line);height:32px}.ed-right .ed-seg button{font-size:12px;padding:6px 4px;margin:0}.ed-right summary{font-size:13px}.ed-left .ed-lib{gap:6px}.ed-left .ed-choice{padding:8px;font-size:12px;margin:0;min-height:36px}.ed-left .ed-choice .ed-thumb{--s:.079;height:52px}',
+    '.ed-shell>.ed-drawer{top:49px;bottom:0;width:min(420px,60vw)}.ed-shell .ed-design{width:auto}',
+    // the workspace, inside the page's frame
+    '.ed-canvas.ed-on [contenteditable]{outline:0}.ed-canvas.ed-on [contenteditable]:focus{outline:0;background:none}.ed-canvas.ed-on img[data-e]:hover{outline:0}.ed-canvas.ed-on .ed-current,.ed-canvas.ed-on .ed-current[style*=contents]>*{box-shadow:none}.ed-canvas.ed-on [data-e].ed-hover{outline:calc(1.5px*var(--ed-z)) solid var(--ed-gold)!important;outline-offset:0!important}',
+    '.ed-canvas .ed-item{transform:scale(var(--ed-z));transform-origin:0 0;max-width:none;width:max-content}.ed-canvas .ed-item .ed-btn{border-color:transparent;background:none;min-height:28px;margin:0}.ed-canvas .ed-item .ed-btn:hover{background:rgba(255,255,255,.18)}',
+    '.ed-canvas .ed-frame{outline-width:calc(1.5px*var(--ed-z));outline-offset:0}.ed-canvas .ed-size{transform:scale(calc(var(--ed-z)*.8));border-radius:3px}.ed-canvas .ed-dims{display:block;position:absolute;left:50%;top:100%;transform:translate(-50%,calc(6px*var(--ed-z))) scale(var(--ed-z));transform-origin:50% 0;padding:1px 6px;border-radius:4px;background:var(--ed-gold);color:#fff;font:600 11px/1.5 system-ui,sans-serif;white-space:nowrap}.ed-canvas .ed-ghost{transform-origin:0 0}',
+    '.ed-canvas.ed-on [data-e-canvas]:empty::before{content:"This page is empty. Click to add its first section";font-size:calc(16px*var(--ed-z))}'
   ].join('\n');
   document.head.append(h('style', { 'data-ed-ui': '', textContent: css }));
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
