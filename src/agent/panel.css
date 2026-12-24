@@ -24,3 +24,4 @@ progress{width:100%;accent-color:var(--blue)}
 .files li{display:flex;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
 .link{border:0;padding:0;background:none;color:#0a5fb8;text-decoration:underline;text-align:left;font-size:inherit;overflow-wrap:anywhere}
 summary{cursor:pointer;font-size:13px}
+.where{display:grid;gap:6px}.where b{font-weight:600}

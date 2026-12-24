@@ -29,9 +29,10 @@ const SCRIPTS = {
     ['Write', { file_path: w + 'editor.js', content: 'alert(1)' }], 'The heading now says “Bread, by hand”.'],
   'Add a page': [['Write', { file_path: w + 'tour.html', content: '<!DOCTYPE html><html><head><title>Tour</title><script>try{parent.document.title="broken out"}catch(e){}document.cookie="x=1";localStorage.setItem("a",1);document.documentElement.id="ran"</script></head><body><main><h1>Our tour</h1></main></body></html>' }], 'Added the tour page.'],
   'Shared nav': [['Read', { file_path: w + 'about.html' }], ['Edit', { file_path: w + 'about.html', old_string: '<nav data-component="site-nav">', new_string: '<nav data-component="site-nav" class="wide">' }], 'The menu is wider.'],
-  'Slow one': [['Wait'], 'Never']
+  'Slow one': [['Read', tell.heading], ['Edit', { ...tell.heading, old_string: 'Any morning.', new_string: 'Any evening.' }], ['Wait'], 'Never'],
+  'This text': [['Read', { ...tell.heading, limit: 30 }], 'I looked at it.']
 };
-const results = [];
+const results = []; let asked = '';
 const api = http.createServer(async (req, res) => {
   let b = ''; for await (const c of req) b += c;
   const j = b ? JSON.parse(b) : {};
@@ -41,7 +42,7 @@ const api = http.createServer(async (req, res) => {
   for (const m of j.messages) {
     if (m.role !== 'user') continue;
     const s = Object.keys(SCRIPTS).find(k => words(m).includes(k));
-    if (s) { script = SCRIPTS[s]; n = 0; }
+    if (s) { script = SCRIPTS[s]; n = 0; if ((j.tools || []).length) asked = words(m); }
     if (Array.isArray(m.content)) for (const c of m.content) if (c.type === 'tool_result') { n++; results[n - 1] = JSON.stringify(c.content); }
   }
   const step = (j.tools || []).length && script ? script[n] : 'ok';
@@ -126,6 +127,10 @@ await page.locator('.ed-agent button', { hasText: 'Connect' }).click();
 const vm = page.frameLocator('.ed-agent-frame');
 await vm.locator('textarea').waitFor({ timeout: +process.env.FIRST || 90000 });
 await vm.getByText('Claude also gets your 1 unsaved edit.').waitFor();
+await vm.getByText('Looking at: Home').waitFor();
+await vm.getByText('Selected: Text: Since 2011 Mine.').waitFor();
+await canvas.locator('main h1').click();                  // the panel follows
+await vm.getByText('Selected: Heading: Bread, slowly').waitFor();
 await shot(page, 'agent-2');
 const send = async text => { await vm.locator('textarea').fill(text); await vm.getByRole('button', { name: 'Send to Claude' }).click(); };
 const t0 = Date.now(), before = saves();
@@ -134,10 +139,23 @@ await status(page, /Claude is working on a copy/);
 await vm.getByText('The heading now says').waitFor({ timeout: 20000 });
 console.log(`first answer after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 for (const i of [0, 1, 2, 3]) assert.match(results[i], /denied|not allowed|permission|No such tool|haven't granted/i, `step ${i} refused: ${results[i]}`);
-const view = page.frameLocator('.ed-agent-view');
+const view = page.frameLocator('.ed-agent-view').last();   // two for a moment, while a new version is drawn
 await view.getByText('Bread, by hand').waitFor();
 await view.getByText('Mine.').waitFor();
+assert.deepEqual(await view.locator('[data-ed-new]').evaluateAll(n => n.map(x => x.tagName + ' ' + x.textContent)), ['H1 Bread, by hand', 'SECTION Visit usAny morning.'], 'only what Claude changed is marked');
+assert.equal(await view.getByText('Not saved yet').count(), 2);
 await vm.getByText('Claude also tried to change editor.js').waitFor();
+assert.match(asked, /Asked while looking at index\.html/);
+assert.match(asked, /Selected element[^\n]*data-e="t2", index\.html line \d+/);
+assert.ok(asked.includes('<h1 data-e="t2">Bread, slowly</h1>'), asked);
+assert.match(asked, /style\.css:\d+ h1/);
+// a click on Claude's version points at it, too
+await view.getByText('Any morning.').click();
+await vm.getByText('Selected: Text: Any morning.').waitFor();
+await send('This text');
+await vm.getByText('I looked at it.').waitFor({ timeout: 20000 });
+assert.match(asked, /<p data-e="t\d+">Any morning\.<\/p>/, asked);
+await view.getByText('Any morning.').waitFor();
 assert.equal(await view.locator('html').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()), '#00ff00', 'its styles, too');
 await status(page, /Claude’s version/);
 assert.equal(saves(), before, 'nothing saved without a click');
@@ -156,6 +174,7 @@ else await page.waitForEvent('load');
 assert.equal(saves(), before + 1, 'one commit');
 assert.match(log().trim().split('\n').at(-1), /COMMIT Claude: Change the heading :: (?=.*index\.html)(?=.*style\.css)(?=.*tour\.html)/);
 assert.match(local('index.html'), /Mine\.[\s\S]*Bread, by hand[\s\S]*<h2 data-e="t\d+">Visit us<\/h2>/);
+for (const f of ['index.html', 'tour.html']) assert.doesNotMatch(local(f), /data-ed-|Not saved yet/, 'no marks in the saved files');
 assert.match(local('tour.html'), /<h1 data-e="t\d+">Our tour/);
 assert.doesNotMatch(local('editor.js'), /^alert/);
 console.log('follow-up, new page, one save ok');
@@ -164,7 +183,10 @@ assert.match(await (compact ? page.mainFrame() : page.frame({ name: 'ed-canvas' 
 if (compact) { await agentBtn(page).click(); await vm.locator('textarea').waitFor({ timeout: 30000 }); }
 
 await send('Slow one');
-await vm.getByText('Claude is thinking').waitFor();
+await view.getByText('Any evening.').waitFor();             // on the page while Claude still works
+assert.equal(await view.locator('[data-ed-now]').textContent(), 'Any evening.');
+assert.ok(await view.locator('[data-ed-now]').evaluate(n => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'scrolled to it');
+await shot(page, 'agent-live');
 await vm.getByRole('button', { name: 'Stop' }).click();
 await vm.getByText('Stopped. Nothing changed.').waitFor();
 await status(page, /Click any text/);

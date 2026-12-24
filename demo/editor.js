@@ -89,7 +89,7 @@
   // same keys, and an edit to any copy is applied to all of them, on every page.
   var COMP_KEY = /^([a-z][a-z0-9-]*)\.([tmi])(\d+)$/;
   function compOf(k) { var m = k && COMP_KEY.exec(k); return m ? m[1] : null; }
-  function kindOf(k) { var m = COMP_KEY.exec(k); return m ? m[2] : k.replace(/^g/, '').charAt(0); }
+  function kindOf(k) { var m = COMP_KEY.exec(k); return m ? m[2] : (k || '').replace(/^g/, '').charAt(0); }
   function byKey(d, k) { return d && k ? d.querySelector('[data-e="' + k + '"]') : null; }
   function allByKey(d, k) { return d && k ? Array.prototype.slice.call(d.querySelectorAll('[data-e="' + k + '"]')) : []; }
   // A copy's outer element may also be keyed as an item of a list in its page: that key is the page's.
@@ -854,6 +854,7 @@
   }
   function refreshBar(msg) {
     if (!status) return;
+    agentSoon();
     var n = pending(), pages = editedPages().filter(function (p) { return p !== PAGE; });
     if (msg != null) status.textContent = msg;
     else if (agentNote()) status.textContent = agentNote();
@@ -1520,7 +1521,7 @@
       ['Move and arrange', ['Drag ⠿ to move a block. The blue line shows where it will land.', 'Drag its edges to resize it. Esc selects the block around it.', '“Layers” lists everything, also what is hidden or inside a pop-up. Drag to reorder, double-click to rename, use the eye to hide.', 'To place something anywhere, open Position and choose “Moves freely”.'],
         [['Open Layers', left('layers')]]],
       ['Change how it looks', ['Select a block: its size, spacing, colours and layout are in the panel.', 'In the phone view, style changes apply to phones only.']],
-      ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent: Claude Code, on your own subscription. It works on a copy and shows you the result. Nothing is live until you press Save.' : ''],
+      ['Let AI do it', ['Select one thing, say what you want, and choose how much AI may change: only this block, everything inside it, or only its words.', 'The new version shows on the page. Keep it, try again, or discard it.', agentBtn && !agentBtn.hidden ? 'For bigger work, such as several pages or how the site behaves, use Agent: Claude Code, on your own subscription. Click what you mean first: Claude is told what is selected and which part of the page you see. Its edits show on the page as it works, marked “Not saved yet”. Nothing is live until you press Save.' : ''],
         [['Ask AI', function () { askFor(pinned); }], ['AI settings', function () { openAiSettings(); }], agentBtn && !agentBtn.hidden && ['Open Agent', function () { openAgent(); }]]],
       ['Pages and shared parts', [NEW_PAGES ? 'Start a new page empty, or as a copy of this one. Nothing links to it until you add a link.' : '', 'The header, menu and footer are shared: change one and every page changes.', 'The page title and the text shown on Google and when shared are in the page settings.', Object.keys(DATA_FILES).length ? 'Some lists and messages come from “Site data”.' : ''],
         [NEW_PAGES && ['New page', newPage], ['Page settings', openPagePanel], Object.keys(DATA_FILES).length && ['Site data', function () { openDataPanel(); }]]],
@@ -2045,12 +2046,64 @@
   function agentTell(type, more) {
     if (AG.up) AG.frame.contentWindow.postMessage(Object.assign({ handpress: 1, type: type }, more), AGENT_URL);
   }
+  // Where you are looking, kept up to date in the panel, so Claude can start there instead of searching:
+  // the page, the parts of it on screen, the selected element, and the style rules that reach it.
+  var AGENT_PARTS = 'main section, main > *, body > header, body > footer, dialog[open]';
+  // Runs in this page, and as text inside Claude's version of it, so it uses nothing from out here.
+  function agentSeen(sel) {
+    var all = Array.prototype.slice.call(document.querySelectorAll(sel)), out = [];
+    all.forEach(function (n) {
+      if (all.some(function (m) { return m !== n && n.contains(m); })) return;
+      var r = n.getBoundingClientRect(), high = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+      var k = n.hasAttribute('data-e') ? n : n.querySelector('[data-e]');
+      if (!k || !r.width || high < Math.min(120, r.height * .6)) return;
+      var key = k.getAttribute('data-e');
+      out.push({ k: key, i: Array.prototype.indexOf.call(document.querySelectorAll('[data-e="' + key + '"]'), k), high: high });
+    });
+    return out.sort(function (a, b) { return b.high - a.high; }).slice(0, 3);
+  }
+  function agentEl(d, at) { return at && /^[\w.-]{1,80}$/.test(at.k) ? $$('[data-e="' + at.k + '"]', d)[+at.i || 0] || null : null; }
+  function agentCss(el) {                               // the site's own rules for it, the strongest usually last
+    var out = [];
+    Array.prototype.forEach.call(document.styleSheets, function (s) {
+      var u; try { u = new URL(s.href); if (u.origin === location.origin) collectCss(s.cssRules, decodeURIComponent(u.pathname).slice(1), ''); } catch (e) { /* another site's, or none */ }
+    });
+    function collectCss(rules, file, when) {
+      Array.prototype.forEach.call(rules, function (r) {
+        if (r.selectorText) { if (el.matches(r.selectorText) && !/^(\*|html|body)$/.test(r.selectorText)) out.push({ file: file, sel: r.selectorText.slice(0, 160), when: when }); }
+        else if (r.cssRules) collectCss(r.cssRules, file, r.conditionText || when);
+      });
+    }
+    return out.slice(-12);
+  }
   function agentContext(type, text) {
-    agentTell(type || 'context', { page: PAGE, unsaved: pending(), text: text || '',
-      selection: pinned && pinned.isConnected ? { key: keyOf(pinned), name: layerName(pinned), what: describe(pinned) } : null });
+    var theirs = !!AG.view, d = theirs ? AG.doc : document, page = theirs ? AG.page : PAGE;
+    var el = theirs ? agentEl(d, AG.pick) : pinned && pinned.isConnected ? pinned : null, k = el && keyOf(el);
+    var rules = el && (theirs ? page === PAGE && agentEl(document, AG.pick) : el);
+    var c = { page: page, title: pageLabel(page), unsaved: pending(), width: innerWidth, device: shell ? shell.device : '',
+      view: (theirs ? AG.seen || [] : agentSeen(AGENT_PARTS)).map(function (at) {
+        var n = agentEl(d, at), part = n && (n.closest(AGENT_PARTS) || n);
+        return n && { key: at.k, i: +at.i || 0, name: layerName(part) };
+      }).filter(Boolean),
+      selection: el ? { key: k, i: $$('[data-e="' + k + '"]', d).indexOf(el), name: layerName(el), what: describe(el), css: rules ? agentCss(rules) : [] } : null };
+    var now = JSON.stringify(c);
+    if (type === 'context' && !text && now === AG.sent) return;
+    AG.sent = now;
+    c.text = text || '';
+    agentTell(type, c);
+  }
+  var agentTimer = 0;
+  function agentSoon() {
+    if (!AG.up || AG.el.hidden) return;
+    clearTimeout(agentTimer);
+    agentTimer = setTimeout(function () { agentContext('context'); }, 120);
+  }
+  function agentPicked(m) {                             // from Claude's version: a link, a click, or a scroll
+    if (typeof m.edHref === 'string') agentShow(pageOfHref(m.edHref));
+    else if (m.edAt) { AG.pick = m.edAt.pick; AG.seen = Array.isArray(m.edAt.seen) ? m.edAt.seen.slice(0, 3) : []; AG.y = +m.edAt.y || 0; agentSoon(); }
   }
   function agentNote() {
-    return AG.state === 'working' ? 'Claude is working on a copy. Editing waits until it is done.'
+    return AG.state === 'working' ? 'Claude is working on a copy. You can edit when it is done.'
       : AG.state === 'ready' ? 'This is Claude’s version. Save or discard it in the Agent panel.' : '';
   }
   function agentBusy() {                                // true: the caller must wait
@@ -2073,7 +2126,7 @@
     if (AG.on) { win.removeEventListener('message', AG.on); win.removeEventListener('beforeunload', AG.leave); }
     AG.on = function (e) {
       var m = e.data;
-      if (AG.view && e.source === AG.view.contentWindow) return void (m && typeof m.edHref === 'string' && agentShow(pageOfHref(m.edHref)));
+      if (AG.view && e.source === AG.view.contentWindow) return agentPicked(m || {});
       if (!AG.frame || e.source !== AG.frame.contentWindow || e.origin !== AGENT_URL || !m || m.handpress !== 1) return;
       var reply = function (job) {
         job.then(function (r) { agentTell('reply', Object.assign({ re: m.type }, r)); }, function (x) { agentTell('reply', { re: m.type, error: x.message }); });
@@ -2082,6 +2135,7 @@
       else if (m.type === 'badge') agentState(m.text);
       else if (m.type === 'site') reply(agentSite());
       else if (m.type === 'result') { AG.files = m.files; agentShow(); }
+      else if (m.type === 'live') { AG.files = m.files; agentShow(/\.html$/.test(m.path) ? m.path.slice(AG.dir.length) : ''); }
       else if (m.type === 'show') agentShow(m.path.slice(AG.dir.length));
       else if (m.type === 'clear') { AG.files = null; agentHide(); }
       else if (m.type === 'save') reply(agentSave(m.title));
@@ -2105,6 +2159,7 @@
       agentConnect();
     } else if (AG.up) agentContext('context', AG.text);
     AG.el.hidden = false;
+    agentSoon();
     if (shell) shell.root.classList.remove('ed-focus');
   }
   function agentHead() {
@@ -2183,11 +2238,12 @@
     var has = function (p) { return now[AG.dir + p] != null; };
     if (!page) {
       var pages = AG.files.filter(function (f) { return /\.html$/.test(f.path); }).map(function (f) { return f.path.slice(AG.dir.length); });
-      page = has(PAGE) || !pages.length ? PAGE : pages[0];
+      page = AG.view && (has(AG.page) || !pages.length) ? AG.page : has(PAGE) || !pages.length ? PAGE : pages[0];
     }
     var html = has(page) ? now[AG.dir + page] : AG.text0[AG.dir + page];
     if (html == null) return refreshBar('That page is not part of this site’s files.');
     AG.mine.forEach(function (f) { if (f.content != null && now[AG.dir + f.path] == null) now[AG.dir + f.path] = f.content; });
+    var y = AG.view && AG.page === page ? AG.y || 0 : page === PAGE ? scrollY : 0;    // stay where you were looking
     var d = parseHtml(html), base = new URL(servedUrl(page), location.origin).href;
     var data64 = function (type, s) { return 'data:' + type + ';charset=utf-8,' + encodeURIComponent(s); };
     var swap = function (sel, a, make) {
@@ -2197,6 +2253,7 @@
         if (u.origin === location.origin && now[p] != null) n.setAttribute(a, make(now[p], u));
       });
     };
+    agentMarkNew(d, AG.text0[AG.dir + page]);
     swap('link[rel~="stylesheet"][href]', 'href', function (css, u) {
       return data64('text/css', css.replace(/url\(\s*(["']?)(?!data:|#)([^"')]+)\1\s*\)/g, function (all, q, v) { try { return 'url("' + new URL(v, u).href + '")'; } catch (e) { return all; } }));
     });
@@ -2205,16 +2262,72 @@
     var shim = '(function(){var s={getItem:function(){return null},setItem:function(){},removeItem:function(){},clear:function(){},key:function(){return null},length:0};' +
       '["localStorage","sessionStorage"].forEach(function(k){Object.defineProperty(window,k,{value:s})});Object.defineProperty(document,"cookie",{get:function(){return ""},set:function(){}});' +
       'addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented)return;e.preventDefault();var u=new URL(a.href);' +
-      'if(u.hash&&u.href.split("#")[0]===document.baseURI.split("#")[0]){var t=document.getElementById(decodeURIComponent(u.hash.slice(1)));if(t)t.scrollIntoView();}else parent.postMessage({edHref:a.href},"*");});})()';
-    d.head.prepend(h('script', { textContent: shim }));
+      'if(u.hash&&u.href.split("#")[0]===document.baseURI.split("#")[0]){var t=document.getElementById(decodeURIComponent(u.hash.slice(1)));if(t)t.scrollIntoView();}else parent.postMessage({edHref:a.href},"*");});' +
+      'var pick=null,seen=' + agentSeen + ',tm;function tell(){clearTimeout(tm);tm=setTimeout(function(){parent.postMessage({edAt:{pick:pick,seen:seen(' + JSON.stringify(AGENT_PARTS) + '),y:scrollY}},"*")},100)}' +
+      'addEventListener("load",' + agentLabels + ');' +
+      'addEventListener("scroll",tell,{passive:true,capture:true});addEventListener("resize",tell);addEventListener("load",function(){scrollTo({top:' + Math.round(y) + ',behavior:"instant"});var n=document.querySelector("[data-ed-now]");if(n){var r=n.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)n.scrollIntoView({block:r.height>innerHeight*.8?"start":"center",behavior:"instant"});}tell()});' +
+      'addEventListener("click",function(e){var n=e.target.closest&&!e.target.closest("a[href]")&&e.target.closest("[data-e]"),o=document.querySelector("[data-ed-pick]");if(o)o.removeAttribute("data-ed-pick");pick=null;' +
+      'if(n&&n!==o){n.setAttribute("data-ed-pick","");var k=n.getAttribute("data-e");pick={k:k,i:[].indexOf.call(document.querySelectorAll("[data-e=\\""+k+"\\"]"),n)}}tell()},true)})()';
+    AG.doc = parseHtml(html); AG.page = page; AG.pick = null; AG.seen = []; AG.y = y;
+    d.head.prepend(h('script', { textContent: shim }), h('style', { textContent: '[data-ed-new]{outline:1px dashed #d99a00;outline-offset:3px}[data-ed-pick]{outline:2px solid #0b74de!important;outline-offset:2px!important}@keyframes ed-now{0%,60%{outline-color:#0b74de}to{outline-color:transparent}}[data-ed-now]{outline:3px solid transparent;outline-offset:3px;animation:ed-now 2.2s ease-out}' }));
     if (!$('base', d)) d.head.prepend(h('base', { href: base }));
-    agentHide();
-    AG.view = h('iframe', { title: 'Claude’s version of ' + pageLabel(page), className: 'ed-agent-view', 'data-ed-ui': '', sandbox: 'allow-scripts', srcdoc: serialize(d) });
-    if (shell) { shell.over = AG.view; shell.board.append(AG.view); shell.layout(); } else document.body.append(AG.view);
+    var old = AG.view, fresh = h('iframe', { title: 'Claude’s version of ' + pageLabel(page), className: 'ed-agent-view', 'data-ed-ui': '', sandbox: 'allow-scripts', srcdoc: serialize(d) });
+    AG.view = fresh;
+    if (old) {                                          // the last one stays in sight until this one is drawn
+      fresh.classList.add('ed-agent-next');
+      var showNew = function () { old.remove(); fresh.classList.remove('ed-agent-next'); };
+      fresh.addEventListener('load', function () { setTimeout(showNew, 60); });
+      setTimeout(showNew, 2500);
+    }
+    if (shell) { shell.over = fresh; shell.board.append(fresh); shell.layout(); } else document.body.append(fresh);
     refreshBar();
   }
+  // The smallest elements that differ from what you had: they get a "Not saved yet" label.
+  function agentMarkNew(d, before) {
+    var was = before == null ? null : parseHtml(before), top = $('main', d) || d.body;
+    if (!was) return void top.setAttribute('data-ed-new', '');
+    var bare = function (n, deep) {
+      var c = n.cloneNode(deep);
+      [c].concat($$('[data-ed-now]', c)).forEach(function (x) { x.removeAttribute('data-ed-now'); });
+      return c.outerHTML.replace(/\s+/g, ' ');
+    };
+    var nth = {};
+    var twin = new Map($$('[data-e]', d.body).map(function (n) { var k = keyOf(n), i = nth[k] = (nth[k] || 0) + 1; return [n, allByKey(was, k)[i - 1]]; }));
+    (function look(n) {                                 // true: something in here is labelled
+      var keyed = twin.has(n), old = twin.get(n);
+      if (keyed && !old) { n.setAttribute('data-ed-new', ''); return true; }
+      if (keyed && bare(n, true) === bare(old, true)) return false;
+      var inside = Array.prototype.map.call(n.children, look).some(Boolean);
+      if (keyed && (!inside || bare(n) !== bare(old))) { n.setAttribute('data-ed-new', ''); return true; }
+      return inside;
+    })(d.body);
+  }
+  // Runs inside Claude's version: draws the labels over the page, so they change nothing in its layout.
+  function agentLabels() {
+    var box = document.createElement('div'), pairs = [];
+    box.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
+    Array.prototype.slice.call(document.querySelectorAll('[data-ed-new]'), 0, 40).forEach(function (n) {
+      var l = document.createElement('div');
+      l.textContent = 'Not saved yet';
+      l.style.cssText = 'all:initial;position:absolute;white-space:nowrap;font:600 11px/16px system-ui,sans-serif;color:#4a3000;background:#ffd666;border-radius:4px;padding:0 6px;pointer-events:none';
+      box.append(l); pairs.push([n, l]);
+    });
+    if (!pairs.length) return;
+    document.documentElement.append(box);
+    function place() {
+      var o = box.getBoundingClientRect();
+      pairs.forEach(function (p) {
+        var r = p[0].getBoundingClientRect(), show = r.width && r.height;
+        p[1].style.display = show ? 'block' : 'none';
+        p[1].style.left = Math.max(4, r.left) - o.left + 'px';
+        p[1].style.top = (r.top - o.top > 20 ? r.top - 19 : r.top + 3) - o.top + 'px';
+      });
+    }
+    place(); setInterval(place, 300);                   // pages move: menus, fonts, things that slide in
+    addEventListener('scroll', place, { passive: true, capture: true }); addEventListener('resize', place);
+  }
   function agentHide() {
-    if (AG.view) AG.view.remove();
+    $$('.ed-agent-view', UI).forEach(function (n) { n.remove(); });
     AG.view = null;
     if (shell) shell.over = null;
   }
@@ -2257,6 +2370,7 @@
     if (shell && panel) openDesign();
   }
   function drawFrame() {
+    agentSoon();
     if (!frameEl) return;
     var ok = editing && !TEXT_ONLY && pinned && pinned.isConnected && !(trial && trial.revert);
     var r = ok && rectOf(pinned);
@@ -3579,7 +3693,7 @@
     'dialog.ed-shown{position:fixed!important;inset:16px 16px 84px!important;margin:auto!important;max-height:calc(100vh - 110px)!important;overflow:auto!important;z-index:2147482000!important;opacity:1!important;transform:none!important;box-shadow:0 0 0 100vmax rgba(20,15,10,.55)}',
     '.ed-lib{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ed-lib .ed-choice{cursor:grab;touch-action:none;min-height:44px;align-items:center}',
     '.ed-design{width:min(320px,100vw)}.ed-crumbs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px}.ed-crumbs button{font:12px system-ui,sans-serif;padding:3px 7px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-crumbs [aria-current=true]{background:var(--ed-ink);color:#fff}',
-    '.ed-agent[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{display:none}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}.ed-agent-view{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-board{position:relative}.ed-board .ed-agent-view{position:absolute;inset:0 auto auto 0;z-index:1}',
+    '.ed-agent[hidden]{display:none}.ed-agent-frame{flex:1;width:100%;min-height:0;border:0;display:none}.ed-agent-up .ed-agent-frame{display:block}.ed-agent-up .ed-agent-help{display:none}.ed-agent-cmd{display:block;margin:6px 0;padding:8px;border-radius:6px;background:#f2f2f2;color:var(--ed-ink);font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}.ed-agent-view{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:2147482600}.ed-agent-next{visibility:hidden}.ed-board{position:relative}.ed-board .ed-agent-view{position:absolute;inset:0 auto auto 0;z-index:1}',
     '.ed-group-d{border-top:1px solid var(--ed-line);padding:4px 0}.ed-group-d>summary{cursor:pointer;font-weight:600;padding:8px 0}',
     '.ed-slide{display:grid;grid-template-columns:84px 1fr 68px;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ed-slide input{min-width:0;width:100%;box-sizing:border-box;accent-color:var(--ed-gold)}.ed-num{font:13px system-ui,sans-serif;padding:5px 6px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink)}',
     '.ed-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}.ed-seg button{flex:1;font:13px system-ui,sans-serif;padding:6px 8px;border:1px solid var(--ed-line);border-radius:6px;background:#fff;color:var(--ed-ink);cursor:pointer}.ed-seg [aria-pressed=true]{background:var(--ed-ink);color:#fff}',

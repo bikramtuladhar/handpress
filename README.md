@@ -187,9 +187,14 @@ it, because a personal plan is not for serving other people.
 Optional: write the site's rules for Claude in `.github/agent.md`, and set `"agentCommand"` in the
 `EDITOR` config if the owner starts the helper in another way.
 
-Claude gets a copy of the site's text files with your unsaved edits. While it works, editing waits. Then
-its version is on the canvas: ask for a change, **Discard** it, or **Save** it as one commit. New elements
-get their keys, and a shared component changed on one page is copied to the others.
+Claude gets a copy of the site's text files with your unsaved edits. Each request also says where you are
+looking: the page, the sections on screen, and the selected element with its HTML, its line numbers and the
+style rules that reach it, so Claude can start there instead of searching.
+
+While it works, editing waits, and each edit shows on the canvas as it is made, scrolled to the changed
+element and marked **Not saved yet**. Click anything in that version to point Claude at it and ask for
+another change, **Discard** it, or **Save** it as one commit. The marks are never saved. New elements get
+their keys, and a shared component changed on one page is copied to the others.
 
 What keeps it safe:
 
