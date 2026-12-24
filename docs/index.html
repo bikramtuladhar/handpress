@@ -85,15 +85,17 @@
     <h2>What the editor does</h2>
     <table>
       <tr><th>Text</th><td>Click and type. Bold, italic, links (address, text, new tab), and colour, size and font for selected words or a whole block. Pasted text arrives plain; Enter never makes stray paragraphs.</td></tr>
-      <tr><th>Blocks</th><td>Hover a card, list entry, button or whole section for its menu: duplicate, move, remove, copy, style, edit or follow its link. <strong>+</strong> adds after it: a new paragraph, heading or button (your own, via <code>blocks</code>), a copy, or anything copied or removed, from any page. <strong>⤴</strong> picks the block around the current one.</td></tr>
+      <tr><th>Blocks</th><td>Click anything to select it. A small toolbar moves, duplicates, removes or links it, and adds after it: a new paragraph, heading or button (your own, via <code>blocks</code>), or anything copied or removed, from any page. Drag blocks on the page or in Layers; size, space, colours and layout are in the side panel.</td></tr>
+      <tr><th>AI</th><td>For the owner, with their own Claude Code, Codex or opencode, running in the browser. Select a block, say what you want, and choose how much may change. The result shows on the page: save it, change it by hand or discard it. Or just chat about the site first; a chat changes nothing. No API keys.</td></tr>
       <tr><th>Drafts</th><td>Nothing is public until Save. Unsaved edits are kept in the browser through Preview, going to other pages and reloads, with a counter on the Save button. Undo and Redo cover page and data edits. One Save commits every edited page together.</td></tr>
       <tr><th>Images</th><td>Click to replace (resized in the browser first) and edit the description. Copies of the same picture in a section change together.</td></tr>
       <tr><th>Video and audio</th><td>YouTube embeds get “Change video” (paste a link); audio players get “Change audio” (upload, replace or remove an mp3, m4a or ogg).</td></tr>
       <tr><th>Drop-downs</th><td>Click a <code>&lt;select&gt;</code> to edit its choices: the label visitors see and the value the form sends.</td></tr>
       <tr><th>Shared blocks</th><td>Edit the header or footer once; it is written to every page.</td></tr>
+      <tr><th>Components</th><td>Mark any repeated block <code>data-component="name"</code>: edit one copy and every copy, on every page, changes with it.</td></tr>
       <tr><th>Page settings</th><td>Title, meta description, the text shown when the page is shared, and every image on the page.</td></tr>
       <tr><th>Site data</th><td>A form over your JSON data file. Lists your script draws from it get handles on the page (move, duplicate, edit, remove, “+ Add”, “+ Add images”) and redraw as they change (<code>dataRegions</code>, <code>dataChanged</code>).</td></tr>
-      <tr><th>Guide</th><td>Tips for each page with a “Show me” button (<code>guide</code>). It opens by itself the first time a page is edited.</td></tr>
+      <tr><th>Guide</th><td>Short help by task, plus your own tips for each page with a “Show me” button (<code>guide</code>).</td></tr>
     </table>
   </section>
 
@@ -105,13 +107,13 @@
       press <em>Reset the site</em> when you are done.</p>
 
     <figure class="shot">
-      <img src="images/editing.png" alt="A page of the demo site with dashed outlines around each editable block and an editor bar along the bottom of the window." loading="lazy" width="2400" height="1560">
-      <figcaption>Click any text and type. The bar carries bold, italic, links, page settings and Save.</figcaption>
+      <img src="images/editing.png" alt="The editor: a list of layers on the left, the page in the middle with its heading selected, and the heading’s panel on the right." loading="lazy" width="2400" height="1560">
+      <figcaption>Click any text and type. Pages, layers and blocks are on the left; the selected block’s settings are on the right.</figcaption>
     </figure>
 
     <figure class="shot">
-      <img src="images/lists.png" alt="Two product cards side by side, one highlighted, with small duplicate, move and delete buttons in its corner." loading="lazy" width="2400" height="1560">
-      <figcaption>Hover anything repeating — cards, list items, paragraphs, buttons — to duplicate, move or delete it.</figcaption>
+      <img src="images/agent.png" alt="The page with a new heading marked “Not saved yet”, and the Agent panel beside it with the request, Claude’s answer, and the buttons Save, Edit it first and Discard." loading="lazy" width="2400" height="1560">
+      <figcaption>The AI’s version shows on the page first. Save it, change it by hand, or discard it.</figcaption>
     </figure>
 
     <figure class="shot">
@@ -223,6 +225,7 @@ wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed 
     <h2>Command line</h2>
     <table>
       <tr><td><code>handpress install &lt;dir&gt;</code></td><td>Copies <code>editor.js</code> and <code>admin.html</code> into your site. Re-run after upgrading the package.</td></tr>
+      <tr><td><code>handpress components "&lt;glob&gt;" [--sync] [--from page.html]</code></td><td>Lists each <code>data-component</code> and its copies; exits 1 when copies differ. <code>--sync</code> makes every copy like the first one in <code>--from</code>.</td></tr>
       <tr><td><code>handpress keys "&lt;glob&gt;" [--global "header, footer"]</code></td><td>Adds the editing keys. Idempotent: existing keys are kept, new elements get new ones. Skips <code>admin.html</code>.</td></tr>
     </table>
 
@@ -232,6 +235,7 @@ wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed 
       <tr><td><code>data-e="m12"</code></td><td>An image: replaceable, with its alt text.</td></tr>
       <tr><td><code>data-e="i12"</code></td><td>An item of a repeating list that is not itself text.</td></tr>
       <tr><td><code>data-e-list</code></td><td>A container whose children can be duplicated, moved and deleted.</td></tr>
+      <tr><td><code>data-component="name"</code></td><td>One copy of a shared component. Keys inside it are <code>name.t3</code>, the same in every copy, so an edit to one copy is applied to all.</td></tr>
       <tr><td><code>data-e="gt12"</code></td><td>The <code>g</code> prefix marks a key inside a global block, shared across pages.</td></tr>
     </table>
   </section>
@@ -299,8 +303,8 @@ wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed 
   // Fonts offered by Style: [label, CSS font-family]. '' means "the page's own".
   fonts: [['Default', ''], ['Headings', 'var(--font-display)']],
 
-  // The Guide: tips for each page, [text, selector for its "Show me" button]. It opens by itself
-  // the first time each page is edited; the Guide button brings it back.
+  // The Guide: tips for each page, [text, selector for its "Show me" button]. They show in
+  // the Guide, and beside the page when nothing is selected.
   guide: {
     'index.html': [['Markets come from data.js: "+ Add", or the handles on each one.', '[data-markets]']]
   }

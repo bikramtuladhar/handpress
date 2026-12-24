@@ -36,12 +36,16 @@ export const site = (cfg = {}) => ({
   uploadDir: (cfg.uploadDir || 'uploads').replace(/^\/|\/$/g, ''),
   globalBlocks: cfg.globalBlocks || [],
   forceVisible: cfg.forceVisible || '',
-  newPages: !!cfg.newPages
+  newPages: !!cfg.newPages,
+  agentCommand: cfg.agentCommand || '',                // how the owner starts the Agent panel's helper, if not npx handpress agent
+  textPages: cfg.textPages || []                       // generated pages (translations): words only
 });
 
 // newPages: true lets editors create top-level pages (name.html) from the editor's "New page".
 export const isNewPageName = p => /^[a-z0-9][a-z0-9-]{0,60}\.html$/.test(p) && p !== 'admin.html';
-export const isPage = (p, cfg) => site(cfg).pages.includes(p) || (!!cfg?.newPages && isNewPageName(p));
+// textPages: ['ne/*'] covers the generated translations of pages made later, too.
+const inTextFolder = (p, cfg) => site(cfg).textPages.some(t => t.endsWith('/*') && p.startsWith(t.slice(0, -1)) && isNewPageName(p.slice(t.length - 1)));
+export const isPage = (p, cfg) => site(cfg).pages.includes(p) || (!!cfg?.newPages && (isNewPageName(p) || inTextFolder(p, cfg)));
 export const isData = (p, cfg) => Object.keys(site(cfg).dataFiles).includes(p);
 export const isEditable = (p, cfg) => isPage(p, cfg) || isData(p, cfg);
 export const isUpload = (p, cfg) =>
@@ -76,3 +80,12 @@ export function decodeBase64Utf8(b64) {
 // SITE_DIR: the repo folder that holds the site (the assets directory, e.g. "public"). Paths the
 // editor sends are relative to the site; GitHub wants them relative to the repo.
 export const repoPath = (dir, p) => String(dir || '').replace(/^\.?\/+|\/+$/g, '').replace(/.+/, '$&/') + p;
+
+/** What the coding agent may change: site content only. Never workflows, server code or config, nor the editor and its sign-in page. */
+export function agentMayChange(path, siteDir) {
+  const dir = repoPath(siteDir, '');
+  if (path.split('/').some(s => s === '..' || s === '.' || s === '' || s === '.git')) return false;
+  if (/^i18n\/[\w.-]+\.json$/.test(path)) return true;
+  if (dir ? !path.startsWith(dir) : /^(\.|src\/|worker\/|scripts\/|node_modules\/|package|wrangler)/.test(path)) return false;
+  return !['admin.html', 'editor.js', 'editor-hooks.js', '_headers', '_redirects', '_worker.js'].includes(path.slice(dir.length));
+}

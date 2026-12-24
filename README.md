@@ -11,7 +11,7 @@ No CMS, no build step, no database. Every save is a git commit.
 ### ➜ [Try the demo](https://handpress-demo.bikramtuladhar2011.workers.dev) — no sign-up; it's a real page and you really edit it
 ### 📖 [Documentation](https://bikramtuladhar.github.io/handpress/)
 
-![Editing text in place](docs/images/editing.png)
+![Click the heading, type a new one, press Save, and follow it until it is live](docs/images/edit.gif)
 
 ```
 visitor   →  your static site, exactly as you built it
@@ -20,6 +20,8 @@ editor    →  /admin  →  sign in with Google
           →  clicks the page and types
           →  Save    →  one commit  →  live
 ```
+
+![The editor: layers, the page, and the selected block’s panel](docs/images/editing.png)
 
 ## Why
 
@@ -31,30 +33,96 @@ or swap a photograph twice a year.
 Handpress keeps the HTML as the source of truth and teaches the browser to edit it.
 
 - **No templating.** Your markup is untouched except for a small `data-e` key per editable element.
-- **No database.** Files in git. Before Save the editor has its own Undo; after it, `git revert`. Backups are your repository.
+- **No database.** Files in git. Before Save the editor has its own Undo; after it, every save is a checkpoint you can look at and go back to. Backups are your repository.
 - **No build.** One JavaScript file, loaded only for signed-in editors. Visitors download nothing.
 - **Clean diffs.** A changed sentence is a one-line diff you can review in a pull request.
-- **The design can't drift.** New entries are copies of existing ones, so a client cannot invent a layout.
+- **Your design first.** The style panel offers your own CSS variables before any other colour, and new entries start as copies of existing ones.
 
-## What the editor does
+## Features
+
+Everything Handpress does, by task. The clips are recorded in the real editor on the example bakery site; in the
+two Agent clips the answers are scripted. Jump to: [Edit](#edit-the-page) · [Style](#style-it) ·
+[Build](#build-pages-and-sections) · [AI](#ask-ai) · [Save and go back](#save-publish-go-back) ·
+[Developers](#for-the-developer)
+
+### Edit the page
 
 | | |
 |---|---|
+| **Workspace** | The page sits in the middle as a canvas: pages, layers and blocks on the left, the selected block's properties on the right, tools on top (text **T**, image **I**, box **B**, section **S**, form **F**), zoom and phone / tablet / desktop widths. On a tablet or phone the panels open from a tab bar at the bottom. Where the site forbids frames, the editor runs in the page itself, with the same panels and one bar. |
 | **Text** | Click and type. Bold, italic, links (address, text, new tab). Colour, size and font for selected words or a whole block. Pasted text arrives plain. |
-| **Blocks** | Hover any repeating thing — cards, list items, whole sections, buttons — to duplicate, move, delete, style, edit or follow its link. **+** adds after it: a new paragraph, heading or button, or anything copied or removed, from any page. |
-| **Drafts** | Unsaved edits are kept in the browser through Preview, page changes and reloads, with a counter. Undo / Redo. One Save commits every edited page. |
-| **Drop-downs** | Click a `<select>` to edit its options (label and value). |
 | **Images** | Click to replace (resized in the browser first) and edit the alt text. |
 | **Video and audio** | YouTube embeds take a new link; audio players take a new file (mp3, m4a, ogg). |
-| **Shared blocks** | Edit the header or footer once; it is written to every page. |
-| **Page settings** | Title, meta description, and the text shown when the page is shared. |
+| **Drop-downs** | Click a `<select>` to edit its options (label and value). |
 | **Site data** | A form over your JSON data file, for lists the site renders from data. Lists on the page get handles too (move, duplicate, edit, remove, add, add images), and redraw as they change. |
-| **Guide** | Tips for each page, with a *Show me* button; opens by itself the first time a page is edited. |
-| **AI assistant** | One panel you can drag anywhere. Pick any block on the page (a heading, a card, a whole section, the empty canvas) and tell it what to do: **rewrite** the words in place (layout and keys kept), **redesign** it (layout may change), **build** new content inside it, or **add** a block after it. Every result shows as a preview *and* as HTML you can edit by hand before Apply, and **Edit HTML** opens any block's own HTML. The AI is given the page's CSS (custom properties, element and class rules in use) and its HTML outline, so it writes with your design. Free models through [OpenRouter](https://openrouter.ai), with the model picked in the panel (opencode Zen is built in but hidden until it accepts calls from web pages). Your own key, stored encrypted in the browser and sent only to the provider you chose. AI edits undo, draft and Save like any typed change. |
-| **New pages** | With `newPages` on, **New page** makes an empty page (your head, header and footer around a blank canvas): click the canvas and build it section by section with AI, or start from a **starter kit** (landing page, studio / portfolio, the bakery example) as is or adapted by the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
+| **Page settings** | Title, meta description, and the text shown when the page is shared. |
+| **Guide** | Short help by task (add, arrange, style, AI, pages, saving), with buttons that take you there, and your own tips for each page with *Show me*. A three-line welcome shows once. |
 
-![Duplicating and reordering list items](docs/images/lists.png)
-![The site data panel](docs/images/site-data.png)
+![The site data panel: a form for the bakery’s markets](docs/images/site-data.png)
+
+### Style it
+
+![Right-click a heading, make it larger and italic](docs/images/style.gif)
+
+| | |
+|---|---|
+| **Right-click** | Font, size, bold, italic, underline, capitals, alignment, text and background colours, corners and shadow, for the block or only the selected words. **Copy style** and **Paste style** carry a look to another block or page. In the phone view, block changes apply to phones only. Shift + right-click opens the browser's own menu. |
+| **Design** | A side panel for the selected block: text, size, space, colours (your own CSS variables first), corners, shadow, layout and background image. In the **Phone** and **Tablet** views you edit the page at that width, and a style can apply to phones only. |
+
+![The phone view: style changes here apply to phones only](docs/images/phone.png)
+
+### Build pages and sections
+
+![Add a section with three cards, then drag it lower in the list of layers](docs/images/sections.gif)
+
+| | |
+|---|---|
+| **Sections** | Point between two sections and press **+** to add one: empty, in columns, or ready-made. |
+| **Blocks** | Click anything to select it. A small toolbar duplicates, moves, deletes, copies, links or styles it; Esc selects the block around it. Drag it to a new place, or drag its handles to resize it. **+ Add** puts in ready-made text, media, cards and whole sections, or anything copied from any page. Set a block to *Moves freely* to place it anywhere, nudge it with the arrow keys, turn it or change what lies on top. |
+| **Layers** | The page as a list of sections and blocks, to find and select what is hard to click, or to open pop-ups and hidden parts for editing. Drag to move, double-click to rename, the eye hides, right-click for more. |
+| **New pages** | With `newPages` on, **New page** copies the page you are on or makes an empty one (your head, header and footer around a blank canvas). It is a draft that only you see, in this browser, until you tick it in **Save** (with the PHP back end it is published at once). Click the canvas to start from a **starter kit** (landing page, studio / portfolio, the bakery example), a section, or a description for the AI. Starting from nothing? `npx handpress blank public/index.html`, or `--kit landing` (`studio`, `bakery`) for a keyed first draft. |
+| **Forms** | A contact, sign-up or request form, or an empty one. Add, reorder and require fields; choose the kind of answer and its choices; set what visitors read after sending. Needs somewhere to send to, see [Forms](#forms). |
+| **Components** | Mark any block `data-component="name"` (a nav, a footer, a call-to-action, a card used twice on one page) and every copy, on every page, stays the same: edit, duplicate or remove inside one copy and all of them change, live and on Save. Plain HTML, no build: visitors get static markup. |
+| **Shared blocks** | Edit the header or footer once; it is written to every page. |
+
+### Ask AI
+
+![Select the heading, ask for something shorter and warmer, and see the new version before saving](docs/images/agent.gif)
+
+| | |
+|---|---|
+| **AI** | For the site's owner, with their own [Claude Code](https://code.claude.com), [Codex](https://openai.com/codex) or [opencode](https://opencode.ai), running inside the browser. No API keys. Select a block, say what you want, and choose how much may change: **only this** block's look, **everything inside** it, **only the words**, or **add** something inside or below. An empty box or section gets **Fill**; with nothing selected it adds a section. For bigger work, write it in the **Agent** panel, or choose **Chat** there to talk it through first. The result shows on the canvas; nothing is live until **Save**. Chats are kept in that browser: carry on after a reload, open an earlier one, switch to another tool halfway, or delete it. Unsaved changes are kept there, too, and **Refresh** draws the page again with every one of them. See [The agent](#the-agent). |
+| **Chat** | Talk about the site first: the tool reads it and answers, and cannot change anything. **Make this change** then does what you agreed. |
+| **Your choice of tool and model** | Claude Code on your Claude plan, Codex on your ChatGPT plan, or opencode’s free models. Pick the model from the list each tool offers. |
+| **It knows where you look** | Each request says which page and sections are on screen and which element is selected, so “make this shorter” is enough. |
+| **Live preview** | Edits show on the page while the tool works, marked **Not saved yet**. Then **Save**, **Edit it first** or **Discard**. |
+| **Helper that looks after itself** | On a Mac, install it once: it starts at login, and the panel offers **Update** when there is a new version. |
+
+![Ask what is missing on the page, then let the Agent make the change](docs/images/chat.gif)
+
+### Save, publish, go back
+
+![Open Checkpoints, look at the first version, and go back to it](docs/images/checkpoints.gif)
+
+| | |
+|---|---|
+| **Drafts** | Unsaved edits are kept in the browser through Preview, page changes and reloads, with a counter. Undo / Redo. One Save commits every edited page. |
+| **Publishing** | After Save the canvas keeps showing the saved version, also after a reload, with a card that follows the deploy step by step until it is live. If a deploy fails, it says where it stopped and can try again. |
+| **Checkpoints** | Every save is listed, newest first. Look at an earlier version on the canvas, go back to it, undo the last save, or name one to find it later. Going back is a new commit with the old content (pages, styles, pictures, translations; never the Worker or its config), so it can be undone, too. |
+
+### For the developer
+
+| | |
+|---|---|
+| **Your HTML stays yours** | Hand-written pages, plus one small `data-e` key per editable element. No templates, no database, no build. |
+| **Git is the history** | One commit per Save, with small diffs. Checkpoints show who made each save. |
+| **Two back ends** | A Cloudflare Worker that commits to GitHub, or PHP on ordinary hosting, where a save is live at once. |
+| **Closed by default** | Google sign-in with a list of allowed addresses. Only the pages, data files and folders you name can be read or changed. See [Security](#security). |
+| **Safe with two editors** | If someone else saved in between, the save is refused instead of overwriting their work. |
+| **Nothing for visitors** | The editor loads only for people who are signed in. No tracking. |
+| **Command line** | `install`, `keys`, `components` (with a check for CI), `blank` and `agent`. |
+| **Fits your site** | Hooks for your form markup, new pages, lists drawn from data, the brand voice for AI, and tips for your editors. |
+| **Translations** | Pages a script builds can be edited for their words only. See [Generated pages](#generated-pages). |
 
 ## Quick start
 
@@ -63,6 +131,7 @@ npm i -D handpress
 
 npx handpress install ./public                                  # editor.js + admin.html
 npx handpress keys "public/*.html" --global "header, footer"     # add the editing keys
+npx handpress components "public/*.html"                          # check shared components match (exit 1 if not)
 ```
 
 Then one line in your site's own JavaScript, so visitors never load the editor:
@@ -94,7 +163,8 @@ And a back end. On Cloudflare, point a Worker at `src/worker.js`:
 ```
 
 ```sh
-wrangler secret put GITHUB_TOKEN     # fine-grained, this repo only, Contents: read and write
+wrangler secret put GITHUB_TOKEN     # fine-grained, this repo only, Contents and Actions: read and write
+                                     # (Actions is for the deploy's progress and "Try again"; without it, progress is an estimate)
 wrangler secret put SESSION_SECRET   # openssl rand -hex 32
 wrangler secret put ADMIN_EMAILS     # comma-separated Google addresses allowed to edit
 ```
@@ -112,12 +182,130 @@ npx handpress install ./public_html --php     # api.php + Apache templates + sam
 [Step-by-step guide for cPanel hosting](https://bikramtuladhar.github.io/handpress/cpanel.html) ·
 [notes for other hosts](docs/other-hosts.md)
 
+## Components
+
+A block that appears more than once (the site's nav, its footer, a booking banner on five pages, a
+card shown twice on one page) is one component. Mark each copy with the same name, as plain HTML:
+
+```html
+<header data-component="site-header">…</header>
+<aside data-component="book-cta">…</aside>      <!-- on any page, any number of times -->
+```
+
+`handpress keys` gives every copy the same keys, named after the component (`site-header.t3`),
+numbered inside each copy. In the editor, hovering a copy says it is shared; an edit to any copy
+(text, links, images, style, duplicate, move, remove, AI) shows on every copy on the page at once,
+follows to every other page in the draft, and is written to every copy on Save. Copies that had
+drifted apart are mended to match the copy that was edited. A nav link's `aria-current` stays per
+page.
+
+Copies changed by hand drift. `npx handpress components "public/*.html"` lists each component
+and its copies and exits 1 when they differ (a CI check); `--sync --from public/index.html` makes
+every copy like the one in that page.
+
+## Forms
+
+Handpress makes the form; your site receives it, so the form tools show only when you say how. Set
+`forms` in `window.EDITOR_HOOKS`, with your own classes and markup (all optional):
+
+```js
+window.EDITOR_HOOKS = {
+  forms: {
+    classes: { form: 'form', field: 'field', label: 'label', input: 'input', textarea: 'textarea' },
+    style: 'display:grid;gap:24px',                                   // on the <form>
+    button: '<button class="btn" type="submit" data-e="t0">{send}</button>',
+    section: '<section data-e="i0"><h2 data-e="t0">{title}</h2>{form}</section>'
+  },
+  newPage: (doc, file, copy) => {}                                    // adjust a page before it is created
+};
+```
+
+Each form is a plain `<form data-form="Its name" data-thanks="Text after sending" action="/api/form">`,
+and each question in it has `data-field`. Collect them in your site's script and send them to your
+handler, ignoring anything with the hidden `company` field filled in: only bots do that.
+
+## Generated pages
+
+Pages a script builds from others (translations) go in `textPages` as well as `pages`. Their words
+can be edited, while layout, blocks and design are hidden, because the next build would overwrite
+them. Your build must read the edited words back before it regenerates the page.
+
+Names are lowercase letters, digits and dashes. `globalBlocks` still works: it is the same idea
+for a header and footer found by selector, one per page.
+
+## The agent
+
+Optional, Worker only. All of Handpress's AI runs here: the real command-line tool of your choice, inside
+your browser, in a small Linux ([unkernel](https://www.npmjs.com/package/unkernel)). No API key, no server,
+no build job. Only `AGENT_OWNER` sees it, because a personal plan is not for serving other people; other
+editors, and sites on the PHP back end, have the editor without AI.
+
+| | Runs on | Download, once | Speed |
+|---|---|---|---|
+| [Claude Code](https://code.claude.com) | Your Claude subscription | 165 MB | Starts in seconds |
+| [Codex](https://openai.com/codex) | Your ChatGPT plan | 166 MB | Starts in seconds |
+| [opencode](https://opencode.ai) | Its free models, no account | 78 MB | Up to a minute to start after each page load, then slower than the others |
+
+1. Set the Worker secret `AGENT_OWNER` to the owner's email (also in `ADMIN_EMAILS`).
+2. On the owner's Mac, run `npx handpress agent install https://your-site` once. A web page cannot open plain
+   network connections, so this small helper carries the tool's, to its maker only. It starts by itself at login.
+   On other computers, run `npx handpress agent https://your-site` and leave it running.
+3. Open **Agent** in Chrome or Edge on that computer, allow access to the local device if asked, choose a
+   tool, and sign in once (Claude Code and Codex). The browser keeps the tool and the sign-in. Change the
+   tool at any time under **Works with**; a chat goes on where it was.
+
+The helper answers only on that computer (`127.0.0.1:4117`), and only the sites it was installed for may show it.
+When there is a newer version, the panel offers **Update**: it is downloaded from this repository, tried, and only
+then used. `agent status` says whether it runs, `agent uninstall` removes it. All of it is in
+`~/.handpress/agent` and one file in `~/Library/LaunchAgents`.
+
+The panel has two modes. **Change the site** edits a copy, and you see the result before saving it. **Chat** is a
+conversation: the tool reads the site and answers, cannot write anything, and you can go on editing meanwhile.
+**Make this change** then does what you talked about. Both are the same chat, so you can switch at any time.
+
+Under **Model** you choose from what the tool itself offers: Claude Code lists the models of your plan, Codex its
+own catalogue, opencode its free ones. **Default** leaves the choice to the tool.
+
+opencode's free models come from several companies. By default it uses one that, by
+[opencode's terms](https://opencode.ai/docs/zen/#privacy), does not keep or train on what it is sent. Those
+that may are marked in the list. Free models come and go.
+
+Optional: write the site's rules for the tool in `.github/agent.md`, a brand voice and quick actions in
+`window.EDITOR_HOOKS.ai` (`{ context, actions: [[label, instruction]] }`), and set `"agentCommand"` in the
+`EDITOR` config if the owner starts the helper in another way.
+
+The tool gets a copy of the site's text files with your unsaved edits. Each request also says where you are
+looking: the page, the sections on screen, and the selected element with its HTML, its line numbers and the
+style rules that reach it, so it can start there instead of searching.
+
+While it works, editing waits, and each edit shows on the canvas as it is made, scrolled to the changed
+element and marked **Not saved yet**. Click anything in that version to point at it and ask for
+another change, **Discard** it, **Edit it first** (it becomes your own draft, to change by hand), or **Save** it as one commit. The marks are never saved. New elements get
+their keys, and a shared component changed on one page is copied to the others.
+
+What keeps it safe:
+
+- The helper listens on `127.0.0.1` only, lets only the site you named show it, and connects only to
+  Anthropic (`api.anthropic.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`), OpenAI
+  (`auth.openai.com`, `chatgpt.com`) and `opencode.ai`, port 443. The traffic is encrypted from the tool to
+  its maker; the helper cannot read it.
+- Your sign-in stays in this browser, under the helper's address. Your website cannot read it.
+- Claude Code and opencode can read, search, edit and write files in the copy, and have no shell. Codex works
+  with shell commands; its own sandbox runs them, with that copy to write in, no network and no sight of any
+  sign-in.
+- Only site content is accepted (`SITE_DIR` and `i18n/*.json`), never workflows, server code, config or the
+  editor itself. The panel checks this, and the Worker checks it again.
+- Until you save, its pages are shown in a sandbox that cannot reach your sign-in.
+- Each download is checked against a known checksum before it is used.
+
 ## How it works
 
 | | |
 |---|---|
 | `src/annotate.mjs` | Run over your pages once. Adds `data-e` keys so the editor can match an element in the live page with the same element in the file. |
 | `src/editor.js` | The browser half. Fetches the page's **source**, keeps it as a second DOM, and applies each edit to both. |
+| `src/agent.js` | The Agent panel's back end: hands out the site's files, and commits what it changed. |
+| `src/agent/` | The Agent panel itself: the helper on the owner's computer (`relay.mjs`, and `service.mjs` for starting at login) and the page it serves, which runs Linux and Claude Code, Codex or opencode (`tools.js`). |
 | `src/worker.js` | The server half. Google sign-in, a strict allowlist, one commit per save. |
 
 The two-DOM trick is the heart of it. A live page has been rearranged by your own JavaScript:
@@ -149,17 +337,12 @@ Everything else is closed by default:
   execution in the uploads directory (see `docs/other-hosts.md`), and test it.
 - With `newPages`, editors may also create top-level `name.html` pages (never `admin.html`). A
   new file cannot overwrite an existing one: a file sent without a hash is refused if it exists.
-- AI keys never reach your server. They are kept in the browser, encrypted with AES-GCM under a
-  key the browser generates and stores as non-extractable (IndexedDB), so a copy of the
-  browser's storage (a synced profile, a backup, an extension reading localStorage) yields only
-  ciphertext, useless on any other machine. Requests go straight from the browser to the chosen
-  provider. Script running on the page itself could still use the key; that is the same trust
-  boundary as above, so keep the admin list short.
 - The only outside hosts are `accounts.google.com` (the sign-in button),
   `oauth2.googleapis.com` (checking the sign-in token) and, for the Worker, `api.github.com`
-  (reading files and committing saves; `GITHUB_API` overrides it). The AI assistant, when an
-  editor uses it, calls `openrouter.ai` from the editor's browser only. The PHP half writes to disk
-  and never calls GitHub. There is no telemetry.
+  (reading files and committing saves; `GITHUB_API` overrides it). The Agent
+  panel downloads its tool from `registry.npmjs.org` (for opencode also two libraries from
+  `dl-cdn.alpinelinux.org`), and talks to that tool's maker. The PHP half writes to disk and never calls
+  GitHub. There is no telemetry.
 
 ## Working on Handpress
 
@@ -170,7 +353,8 @@ npm run example     # the sample bakery site on wrangler dev
 npm run demo:build  # regenerate demo/ from the example
 ```
 
-`npm run test:browser` drives the example in a real browser — the guide, list handles on the
+`test/agent.mjs` (Claude Code) and `test/agent-tools.mjs` (Codex, opencode) run the real tools against a pretend API; `test/service.mjs` installs, updates and removes the helper on a Mac under a test name. `npm run test:workspace` covers the workspace on a computer, tablet and phone, `npm run test:components` shared blocks.
+`npm run test:browser` drives the example in a real browser, in the layout for sites that forbid frames — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks
 what was committed. It needs `playwright-core`, a local Chrome, and the two processes named at the top

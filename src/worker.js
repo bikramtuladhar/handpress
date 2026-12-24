@@ -7,11 +7,18 @@
  *   POST /api/logout
  *   GET  /api/me
  *   GET  /api/file?path=    a file as GitHub currently has it, with its blob sha
+ *   GET  /api/pages         the pages in the repository (with newPages on)
+ *   /api/agent              files for the owner's coding agent, and its save (see agent.js)
+ *   /api/publish, /api/history   how a deploy is going, earlier versions, going back (see history.js)
+ *   GET  /api/draft?page=   shows a page that is still a draft in this browser (see draft.js)
  *   POST /api/save          writes every changed file as ONE commit
  *
  * The files in the repository are the content. A save is a commit; the history is the undo.
  */
-import { signSession, readSession, isAdmin, site, isEditable, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
+import { signSession, readSession, isAdmin, site, isEditable, isPage, checkFile, decodeBase64Utf8, repoPath } from './lib.js';
+import { agent, isOwner } from './agent.js';
+import { history, publishing } from './history.js';
+import { draftPage } from './draft.js';
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -45,7 +52,8 @@ async function api(req, env, url) {
   // CSRF: the cookie is SameSite=Strict, and writes must be JSON, which a cross-site form cannot send.
   if (req.method === 'POST' && !String(req.headers.get('content-type')).startsWith('application/json')) throw fail(415, 'JSON only');
 
-  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '' });
+  if (route === 'GET /api/config') return json({ ...site(cfg), clientId: env.GOOGLE_CLIENT_ID || '', history: true, drafts: true });
+  if (route === 'GET /api/draft') return draftPage();
 
   if (route === 'POST /api/login') {
     const { credential } = await req.json();
@@ -65,7 +73,7 @@ async function api(req, env, url) {
   const email = await readSession(/(?:^|;\s*)sess=([^;]+)/.exec(req.headers.get('cookie') || '')?.[1], env.SESSION_SECRET);
   if (!email || !isAdmin(email, env.ADMIN_EMAILS)) throw fail(401, 'Please sign in again');
 
-  if (route === 'GET /api/me') return json({ email });
+  if (route === 'GET /api/me') return json({ email, agent: isOwner(env, email) });
 
   if (route === 'GET /api/file') {
     const path = url.searchParams.get('path') || '';
@@ -76,12 +84,32 @@ async function api(req, env, url) {
     return json({ path, sha: f.sha, content: decodeBase64Utf8(f.content) });
   }
 
+  if (route === 'GET /api/pages') {                       // the site's top-level pages, with those made in the editor
+    const dir = await gh(env, `contents/${inRepo(env, '').replace(/\/$/, '')}?ref=${env.GITHUB_BRANCH}`);
+    return json({ pages: dir.filter(f => f.type === 'file' && isPage(f.name, cfg)).map(f => f.name) });
+  }
+
+
+  const ag = /^\/api\/agent(?:\/([a-z]+))?$/.exec(url.pathname);
+  if (ag && (req.method === 'GET' || req.method === 'POST')) {
+    const q = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await req.json();
+    const out = await agent({ env, cfg, gh: (path, init) => gh(env, path, init), commit: (files, message, by) => commit(env, files, message, by) }, req.method, ag[1], q, email);
+    return out instanceof Response ? out : json(out);
+  }
+
+  const hist = /^\/api\/(publish|history)(?:\/([a-z]+))?$/.exec(url.pathname);
+  if (hist && (req.method === 'GET' || req.method === 'POST')) {
+    const q = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await req.json();
+    const ctx = { env, gh: (path, init) => gh(env, path, init), land: (head, entries, message, by) => land(env, head, entries, message, by) };
+    return json(hist[1] === 'publish' ? await publishing(ctx, req.method, q) : await history(ctx, req.method, hist[2], q, email));
+  }
+
   if (route === 'POST /api/save') {
     const { files, message } = await req.json();
     if (!Array.isArray(files) || !files.length || files.length > 60) throw fail(400, 'Nothing to save');
     const bad = files.map(f => checkFile(f, cfg)).find(Boolean);
     if (bad) throw fail(400, bad);
-    return json(await commit(env, files, message, email));
+    return json(await commit(env, files, message, email, p => inRepo(env, p)));
   }
 
   throw fail(404, 'Unknown API route');
@@ -99,31 +127,38 @@ async function gh(env, path, init = {}) {
     }
   });
   if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `GitHub ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  return r.json();
+  const text = await r.text();                            // some calls answer with no body
+  return text ? JSON.parse(text) : null;
 }
 
 // One commit for the whole save. Each text file carries the blob sha it was loaded at; if GitHub
 // has a different version now, someone saved in between and the whole save is refused.
-async function commit(env, files, message, email) {
+async function commit(env, files, message, email, at = p => p) {
   const branch = env.GITHUB_BRANCH;
   const head = (await gh(env, `git/ref/heads/${branch}`)).object.sha;
   const baseTree = (await gh(env, `git/commits/${head}`)).tree.sha;
   const current = new Map((await gh(env, `git/trees/${baseTree}?recursive=1`)).tree.map(t => [t.path, t.sha]));
-  const stale = files.filter(f => f.sha && current.get(inRepo(env, f.path)) !== f.sha).map(f => f.path);
+  const stale = files.filter(f => f.sha && current.get(at(f.path)) !== f.sha).map(f => f.path);
   if (stale.length) throw fail(409, `Changed since you opened it: ${stale.join(', ')}. Reload the page and redo your edit.`);
   // A text file sent without a sha is a new file: it must not overwrite one that exists.
-  const taken = files.filter(f => f.content != null && !f.sha && current.has(inRepo(env, f.path))).map(f => f.path);
+  const taken = files.filter(f => f.content != null && !f.sha && current.has(at(f.path))).map(f => f.path);
   if (taken.length) throw fail(409, `Already exists: ${taken.join(', ')}. Pick another name.`);
 
   const tree = [];
   for (const f of files) {
-    const entry = { path: inRepo(env, f.path), mode: '100644', type: 'blob' };
+    const entry = { path: at(f.path), mode: '100644', type: 'blob' };
     if (f.base64) entry.sha = (await gh(env, 'git/blobs', { method: 'POST', body: JSON.stringify({ content: f.base64, encoding: 'base64' }) })).sha;
     else entry.content = f.content;
     tree.push(entry);
   }
+  return land(env, head, tree, message || `Edit ${files.map(f => f.path).join(', ')}`, email);
+}
+
+// Puts changed files on the branch as one commit on top of `head`.
+async function land(env, head, tree, message, email) {
+  const branch = env.GITHUB_BRANCH, baseTree = (await gh(env, `git/commits/${head}`)).tree.sha;
   const newTree = (await gh(env, 'git/trees', { method: 'POST', body: JSON.stringify({ base_tree: baseTree, tree }) })).sha;
-  const summary = String(message || `Edit ${files.map(f => f.path).join(', ')}`).slice(0, 200);
+  const summary = String(message).slice(0, 200);
   const c = await gh(env, 'git/commits', {
     method: 'POST',
     body: JSON.stringify({ message: `${summary}\n\nSaved from the site editor by ${email}`, tree: newTree, parents: [head] })

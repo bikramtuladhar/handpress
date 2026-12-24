@@ -13,11 +13,16 @@
  * Keys inside --global blocks (the header and footer repeated on every page) start with "g"
  * and line up across pages, so editing one updates all of them.
  *
+ * Shared components: mark any element data-component="name" (lowercase, a-z 0-9 -). Keys inside
+ * it are "name.t1", "name.m2"…, numbered from 1 within each copy, so every copy of the component,
+ * on any page and any number of times on one page, carries the same keys; the editor applies an
+ * edit to one copy to all of them. syncComponents() makes copies that drifted apart identical.
+ *
  * Output is written with the same HTML serializer browsers use, so later editor saves produce
  * clean diffs instead of reformatting the whole file.
  */
 import fs from 'node:fs';
-import { parse, serialize } from 'parse5';
+import { parse, parseFragment, serialize, serializeOuter } from 'parse5';
 
 const SKIP = new Set(['script', 'style', 'svg', 'template', 'noscript', 'select', 'textarea', 'iframe', 'input', 'math', 'video', 'audio']);
 const INLINE = new Set(['a', 'abbr', 'b', 'br', 'cite', 'code', 'em', 'i', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'wbr', 'svg']);
@@ -43,6 +48,19 @@ function matches(el, selector) {
   return !!(tag || id || cls);
 }
 
+const COMP_KEY = /^([a-z][a-z0-9-]*)\.([tmi])(\d+)$/;
+const COMP_NAME = /^[a-z][a-z0-9-]*$/;
+// A copy's outer element may carry a key of the page it sits in (an item of a list there); that key
+// is the page's, not the component's, so copies are compared and copied without it.
+// aria-current marks the page a nav is on, so it differs between copies by design.
+const rootless = html => html.replace(/^(<[^>]*?)\s+data-e="(?![a-z][a-z0-9-]*\.)[^"]*"/, '$1').replace(/\s+aria-current="[^"]*"/g, '');
+function componentName(el) {
+  const v = attr(el, 'data-component');
+  if (v === undefined) return null;
+  if (!COMP_NAME.test(v)) throw new Error(`data-component="${v}": use lowercase letters, digits and dashes, starting with a letter`);
+  return v;
+}
+
 function isUnit(el) {
   if (!inlineOnly(el) || !hasText(el)) return false;
   // Several inline children and no loose text (e.g. <h1><span>A</span> <span>B</span></h1>):
@@ -60,11 +78,21 @@ export function annotate(html, { globals = [] } = {}) {
     const m = /^(g?)[tmi](\d+)$/.exec(attr(el, 'data-e') || '');
     if (m) max[m[1]] = Math.max(max[m[1]], +m[2]);
   });
-  const key = (el, kind, g) => setAttr(el, 'data-e', g + kind + ++max[g]);
+  const key = (el, kind, g) => setAttr(el, 'data-e', g + kind + (max[g] = (max[g] || 0) + 1));
 
   (function walk(el, g) {
     if (SKIP.has(el.tagName)) return;
     if (globals.some(sel => matches(el, sel))) g = 'g';
+    const comp = componentName(el);
+    if (comp) {                       // numbering restarts in each copy, after the keys it already has
+      g = comp + '.';
+      max[g] = 0;
+      (function scan(n) {
+        const m = COMP_KEY.exec(attr(n, 'data-e') || '');
+        if (m && m[1] === comp) max[g] = Math.max(max[g], +m[3]);
+        if (!SKIP.has(n.tagName)) kids(n).forEach(scan);
+      })(el);
+    }
     if (el.tagName === 'img') return key(el, 'm', g);
     if (el !== body && isUnit(el)) return key(el, 't', g);
     const ch = kids(el).filter(k => !SKIP.has(k.tagName));
@@ -76,6 +104,8 @@ export function annotate(html, { globals = [] } = {}) {
       ch.every(k => k.tagName === ch[0].tagName && !SKIP.has(k.tagName) &&
         (!WRAPPER.has(k.tagName) || firstClass(k) === firstClass(ch[0]))); // layout wrappers must also share a class
     ch.forEach(k => walk(k, g));
+    // A link with no words of its own (an icon) still needs a key: its address is content.
+    if (el.tagName === 'a' && attr(el, 'href') !== undefined && !ch.length) return key(el, 'i', g);
     if (list) {
       setAttr(el, 'data-e-list', '');
       ch.forEach(k => key(k, 'i', g)); // no-op for children already keyed as text or image
@@ -85,7 +115,53 @@ export function annotate(html, { globals = [] } = {}) {
   return serialize(doc);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/**
+ * Shared components across pages: { name: [{ file, html }] } for every copy, in file order.
+ * `from` (a file name) makes every copy of each component a copy of the first one in that file;
+ * without it, the first copy found is the reference. Returns { files: { file: html }, drift: { name: n } }
+ * where drift counts the copies that differed (and, with write, were replaced).
+ */
+export function syncComponents(pages, { from = null, write = false, only = null } = {}) {
+  const docs = Object.fromEntries(Object.entries(pages).map(([f, html]) => [f, parse(html)]));
+  const order = Object.keys(docs);
+  if (from) { if (!docs[from]) throw new Error(from + ' is not among the pages'); order.splice(order.indexOf(from), 1); order.unshift(from); }
+  const copies = {};
+  for (const f of order) {
+    (function find(n) {
+      const name = n.tagName && componentName(n);
+      if (name && (!only || only.includes(name))) (copies[name] ||= []).push({ f, n });
+      (n.childNodes || []).forEach(find);
+      if (n.content) find(n.content);
+    })(docs[f]);
+  }
+  const drift = {}, changed = new Set();
+  for (const [name, list] of Object.entries(copies)) {
+    const ref = rootless(serializeOuter(list[0].n));
+    for (const { f, n } of list.slice(1)) {
+      if (rootless(serializeOuter(n)) === ref) continue;
+      drift[name] = (drift[name] || 0) + 1;
+      if (!write) continue;
+      const parent = n.parentNode;
+      const fresh = parseFragment(parent, ref).childNodes.filter(c => c.tagName)[0];
+      const own = attr(n, 'data-e');               // the copy's place in its page keeps its own key
+      if (own !== undefined) fresh.attrs.push({ name: 'data-e', value: own });
+      const current = new Set();                   // and its own "you are here" links
+      (function mark(x) { if (x.tagName === 'a' && attr(x, 'aria-current') !== undefined) current.add(attr(x, 'href')); (x.childNodes || []).forEach(mark); })(n);
+      (function setCurrent(x) {
+        if (x.tagName === 'a' && current.has(attr(x, 'href')) && attr(x, 'aria-current') === undefined) x.attrs.push({ name: 'aria-current', value: 'page' });
+        (x.childNodes || []).forEach(setCurrent);
+      })(fresh);
+      fresh.parentNode = parent;
+      parent.childNodes[parent.childNodes.indexOf(n)] = fresh;
+      changed.add(f);
+    }
+  }
+  const files = {};
+  for (const f of changed) files[f] = serialize(docs[f]);
+  return { files, drift, names: Object.fromEntries(Object.entries(copies).map(([k, v]) => [k, v.length])) };
+}
+
+if (typeof process !== 'undefined' && import.meta.url === `file://${process.argv?.[1]}`) {
   const args = process.argv.slice(2);
   const gi = args.indexOf('--global');
   const globals = gi < 0 ? [] : (args[gi + 1] || '').split(',').map(s => s.trim()).filter(Boolean);
