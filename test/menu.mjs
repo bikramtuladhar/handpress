@@ -1,6 +1,6 @@
 /**
  * The right-click menu in a real browser: style a block, style selected words, copy a style, phones only, save.
- * Same set-up as test/browser.mjs.   BASE=http://localhost:8787 node test/menu.mjs
+ *   node test/run.mjs menu
  */
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';

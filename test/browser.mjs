@@ -6,10 +6,7 @@
  * the page, in-place rewrite (and its structure guard), redesign, build inside, switching
  * providers, and a new page built from a blank canvas.
  *
- *   npm i -D playwright-core          (and a local Chrome)
- *   SITE_ROOT=$PWD/example/site node test/mock-github.mjs &
- *   npx wrangler dev --config example/wrangler.jsonc --port 8790 &
- *   node test/browser.mjs
+ *   node test/run.mjs browser          (needs Chrome; starts all it needs, on a copy)
  */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs'; import assert from 'node:assert/strict';
@@ -39,6 +36,21 @@ await page.locator('.ed-drawer button', { hasText: 'Show me' }).last().click();
 assert.equal(await page.locator('.ed-flash').count(), 1, 'Show me highlights the part');
 await page.locator('.ed-drawer button', { hasText: 'Close' }).click();
 
+// It opens for an editor who is not the owner, too, without the part about AI.
+{
+  const c = await browser.newContext({ viewport: { width: 1280, height: 900 } }), p = await c.newPage(); p.setDefaultTimeout(8000);
+  p.on('pageerror', e => errors.push('not the owner: ' + e.message));
+  await c.addCookies([{ name: 'sess', value: await signSession('editor2@example.com', 'testsecret'), url: B }, { name: 'ed', value: '1', url: B }]);
+  await c.addInitScript(() => localStorage.setItem('ed-compact', '1'));
+  await p.goto(B + '/');
+  await p.locator('.ed-bar button', { hasText: /^Guide$/ }).click();
+  await p.locator('.ed-drawer summary', { hasText: 'Keyboard' }).waitFor();
+  assert.equal(await p.locator('.ed-drawer summary', { hasText: 'Let AI do it' }).count(), 0);
+  if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/guide-not-owner.png` });
+  await c.close();
+}
+console.log('guide ok, for the owner and for other editors');
+
 // A list drawn from data.js (EDITOR_HOOKS.dataRegions): handles on each entry, redrawn as it changes.
 const markets = () => page.locator('[data-markets] > li').count();
 assert.equal(await page.locator('[data-markets] .ed-ov-tools').count(), await markets(), 'a handle bar per market');
@@ -66,7 +78,7 @@ assert.equal(await sections(), n0, 'and undone');
 // A click selects the picture in the card; Esc selects the card around it.
 const pickCard = async () => { await page.locator('[data-e="i12"] img').click(); await page.keyboard.press('Escape'); };
 await page.locator('[data-e="t2"]').click();           // the h1
-await page.keyboard.press('Meta+a'); await page.keyboard.type('Bread, very slowly');
+await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('Bread, very slowly');
 await page.locator('[data-e="gt6"]').click();          // footer, shared across pages
 await page.keyboard.press('End'); await page.keyboard.type(' · est. 2011');
 await pickCard();                                       // duplicate a product card
@@ -153,5 +165,5 @@ assert.match(fs.readFileSync(SITE + 'canvas-test.html', 'utf8'), /Selected work/
 fs.rmSync(SITE + 'canvas-test.html');
 console.log('new page from blank canvas ok');
 
-console.log('errors:', errors);
+assert.deepEqual(errors, [], 'no errors on the page');
 await browser.close();

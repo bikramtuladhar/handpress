@@ -1,8 +1,8 @@
 /**
  * The workspace in a real browser, on a computer, tablet and phone: page in the middle, pages / layers / blocks on the left,
  * properties on the right. Sections, tools, dragging, forms, AI on the selection, new pages, save.
- * Same set-up as test/browser.mjs (which edits in the page itself, as on a site that forbids frames).
- *   BASE=http://localhost:8787 node test/workspace.mjs
+ * (test/browser.mjs edits in the page itself, as on a site that forbids frames.)
+ *   node test/run.mjs workspace
  */
 import { helper, inPanel, disk as diskOf } from './linux.mjs';
 import { chromium } from 'playwright-core';
@@ -94,7 +94,7 @@ const tb = await title.boundingBox();
 await page.mouse.click(tb.x + 40, tb.y + tb.height - 2);
 await page.keyboard.type('Typed here'); await page.waitForTimeout(900);
 await page.keyboard.type(' and more'); await page.waitForTimeout(900);
-await page.keyboard.press('Escape'); await page.keyboard.press('Meta+z');
+await page.keyboard.press('Escape'); await page.keyboard.press('ControlOrMeta+z');
 await f.locator('p', { hasText: /^Typed here$/ }).waitFor();
 await ready();
 

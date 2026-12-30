@@ -5,12 +5,7 @@
  * structure edits (duplicate) too; the draft carries to the other page; Save writes every copy
  * identical, mending the drifted one, and the page around each copy keeps its own keys.
  *
- *   npm i -D playwright-core          (and a local Chrome)
- *   node scripts/cli.mjs install test/fixtures/components/site
- *   printf 'GITHUB_API=http://127.0.0.1:8798\nGITHUB_TOKEN=x\nSESSION_SECRET=testsecret\nADMIN_EMAILS=admin@example.com\n' > test/fixtures/components/.dev.vars
- *   SITE_ROOT=$PWD/test/fixtures/components/site/ node test/mock-github.mjs &
- *   npx wrangler dev --config test/fixtures/components/wrangler.jsonc --port 8791 &
- *   node test/components.mjs
+ *   node test/run.mjs components       (needs Chrome; starts all it needs, on a copy)
  */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs'; import assert from 'node:assert/strict';

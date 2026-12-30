@@ -15,13 +15,14 @@
     "test": "node test.mjs",
     "keys": "node scripts/cli.mjs keys \"example/site/index.html\" \"example/site/about.html\" --global \"header, footer\"",
     "example": "node scripts/cli.mjs install example/site && wrangler dev --config example/wrangler.jsonc",
-    "test:browser": "node test/browser.mjs",
-    "test:components": "node test/components.mjs",
-    "test:workspace": "node test/workspace.mjs",
-    "test:menu": "node test/menu.mjs",
-    "test:drafts": "node test/drafts.mjs",
-    "test:history": "node test/history.mjs",
-    "test:agent": "node test/agent.mjs",
+    "test:browsers": "node test/run.mjs",
+    "test:browser": "node test/run.mjs browser",
+    "test:components": "node test/run.mjs components",
+    "test:workspace": "node test/run.mjs workspace",
+    "test:menu": "node test/run.mjs menu",
+    "test:drafts": "node test/run.mjs drafts",
+    "test:history": "node test/run.mjs history",
+    "test:agent": "node test/run.mjs agent",
     "test:agent-tools": "node test/agent-tools.mjs",
     "test:signin": "node test/signin.mjs",
     "test:service": "node test/service.mjs",
@@ -29,6 +30,7 @@
     "demo:deploy": "node scripts/build-demo.mjs && wrangler deploy --config demo/wrangler.jsonc"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.1",
     "wrangler": "^4.0.0"
   },
   "dependencies": {

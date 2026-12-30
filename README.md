@@ -370,8 +370,8 @@ with the real Claude Code, Codex or opencode (`TOOL=…`) on its own screen, tal
 `npm run test:browser` drives the example in a real browser, in the layout for sites that forbid frames — the guide, list handles on the
 data-drawn markets with a live redraw, copying a section, text and shared-block edits, duplicate,
 undo / redo, a reload mid-draft, the data file, save — against a stand-in GitHub, then checks
-what was committed. It needs `playwright-core`, a local Chrome, and the two processes named at the top
-of `test/browser.mjs`.
+what was committed. `npm run test:browsers` runs all of these side by side, except the three that download the real tools;
+it needs Chrome, and CI runs it on every pull request. [test/README.md](test/README.md) says which test proves what.
 
 ## Using it with an AI assistant
 

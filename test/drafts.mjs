@@ -1,6 +1,7 @@
 /**
  * Pages that are not published yet, in a real browser: a new page is a draft until Save, a draft can wait
- * while other edits go out, and the tool's version can be taken over and changed by hand. Set-up as in browser.mjs.
+ * while other edits go out, and the tool's version can be taken over and changed by hand.
+ *   node test/run.mjs drafts
  */
 import { helper, disk as diskOf } from './linux.mjs';
 import { chromium } from 'playwright-core';
@@ -15,7 +16,7 @@ page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => { if (
 const f = page.frameLocator('iframe[name=ed-canvas]'), bar = page.locator('.ed-bar'), left = page.locator('.ed-left'), box = page.locator('.ed-modal');
 const at = p => page.waitForFunction(p => { const w = document.querySelector('iframe[name=ed-canvas]')?.contentWindow; return w?.document.documentElement?.classList.contains('ed-on') && (w.location.pathname + w.location.search) === p; }, p, { timeout: 20000 });
 const shot = n => SHOTS && page.screenshot({ path: `${SHOTS}/draft-${n}.png` });
-const type = async (loc, t) => { await loc.click(); await page.keyboard.press('Meta+a'); await page.keyboard.type(t); };
+const type = async (loc, t) => { await loc.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type(t); };
 const save = () => bar.getByRole('button', { name: /^Save \(/ }).click();
 const make = async (name, copy) => { await left.getByRole('tab', { name: 'Pages' }).click(); await left.getByRole('button', { name: '+ New page' }).click(); await box.locator('input').fill(name); if (copy) await box.locator('select').selectOption('copy'); await box.getByRole('button', { name: 'Make a draft' }).click(); };
 const D = n => `/api/draft?page=${n}.html`, status = re => page.locator('.ed-status', { hasText: re }).waitFor();
