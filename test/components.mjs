@@ -63,9 +63,9 @@ try {
   console.log('live copies, duplicate, reload and cross-page draft ok:', await saveLabel());
 
   // Undo the nav edit and redo it: shared ops undo like any other.
-  await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
   assert.doesNotMatch(await page.locator('nav[data-component="site-nav"]').textContent(), /About\sus/);
-  await page.getByRole('button', { name: 'Redo' }).click(); await page.waitForLoadState('load'); await ready();
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Redo' }).click()]); await ready();
   assert.match(await page.locator('nav[data-component="site-nav"]').textContent(), /About\sus/);
 
   // Save from about.html, whose copy had drifted: the copy edited on index.html is the reference.

@@ -87,7 +87,7 @@ await pickCard();                                       // remove the original c
 await page.locator('.ed-item button[title^="Remove"]').click();
 await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 1, 'undo brought the card back');
-await page.getByRole('button', { name: 'Redo' }).click(); await page.waitForLoadState('load'); await ready();
+await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Redo' }).click()]); await ready();
 assert.equal(await page.locator('[data-e="i12"]').count(), 0, 'redo removed it again');
 await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
 assert.match(await page.locator('[data-e="t2"]').textContent(), /Bread, very slowly/, 'draft survived the reloads');

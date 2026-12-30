@@ -5,7 +5,7 @@
  */
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { signSession } from '../src/lib.js';
+import { signSession } from '../src/lib.js'; import { reloaded } from './canvas.mjs';
 const BASE = process.env.BASE || 'http://localhost:8787', MOCK = process.env.MOCK || 'http://127.0.0.1:8798', SHOTS = process.env.SHOTS;
 const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -73,7 +73,7 @@ await type('Mine');
 await btn(page.locator('.ed-bar'), 'Checkpoints').click();
 await btn(row, 'Go back to this').click();
 await page.locator('dialog').getByText('unsaved edit').waitFor(); await btn(page.locator('dialog'), 'Close').click();
-await btn(page.locator('.ed-bar'), 'Undo').click(); await ready();
+await reloaded(page, () => btn(page.locator('.ed-bar'), 'Undo').click(), ready);
 await btn(page.locator('.ed-bar'), 'Checkpoints').click();
 await btn(row, 'Go back to this').click(); await btn(page.locator('dialog'), 'Go back').click();
 await card.getByText('It’s live').waitFor(); await ready();
