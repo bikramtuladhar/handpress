@@ -5,12 +5,7 @@
  * structure edits (duplicate) too; the draft carries to the other page; Save writes every copy
  * identical, mending the drifted one, and the page around each copy keeps its own keys.
  *
- *   npm i -D playwright-core          (and a local Chrome)
- *   node scripts/cli.mjs install test/fixtures/components/site
- *   printf 'GITHUB_API=http://127.0.0.1:8798\nGITHUB_TOKEN=x\nSESSION_SECRET=testsecret\nADMIN_EMAILS=admin@example.com\n' > test/fixtures/components/.dev.vars
- *   SITE_ROOT=$PWD/test/fixtures/components/site/ node test/mock-github.mjs &
- *   npx wrangler dev --config test/fixtures/components/wrangler.jsonc --port 8791 &
- *   node test/components.mjs
+ *   node test/run.mjs components       (needs Chrome; starts all it needs, on a copy)
  */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs'; import assert from 'node:assert/strict';
@@ -68,9 +63,9 @@ try {
   console.log('live copies, duplicate, reload and cross-page draft ok:', await saveLabel());
 
   // Undo the nav edit and redo it: shared ops undo like any other.
-  await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForLoadState('load'); await ready();
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Undo', exact: true }).click()]); await ready();
   assert.doesNotMatch(await page.locator('nav[data-component="site-nav"]').textContent(), /About\sus/);
-  await page.getByRole('button', { name: 'Redo' }).click(); await page.waitForLoadState('load'); await ready();
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Redo' }).click()]); await ready();
   assert.match(await page.locator('nav[data-component="site-nav"]').textContent(), /About\sus/);
 
   // Save from about.html, whose copy had drifted: the copy edited on index.html is the reference.

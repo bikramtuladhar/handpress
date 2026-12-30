@@ -1,7 +1,7 @@
 /**
  * The Agent panel in a real browser, with real Linux in it: a pretend tool changes files in /work there, and the
- * changes show in the editor. No AI and no download: test/agent-tools.mjs runs the real tools. Set-up as in
- * browser.mjs, plus AGENT_OWNER=admin@example.com and editor2@example.com added to ADMIN_EMAILS.
+ * changes show in the editor. No AI and no download: test/agent-tools.mjs runs the real tools.
+ *   node test/run.mjs agent
  */
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
@@ -48,14 +48,14 @@ assert.ok(looking.includes(I) && looking.includes(`data-e="${key}" (line ${line}
 const start = saves(), css = local('style.css'), one = '<section><h2>Visit us</h2><p>Any morning.</p></section>';
 await swap(I, was, 'Made in Linux'); await view.getByRole('heading', { name: 'Made in Linux' }).waitFor();
 await swap(I, '</main>', one + '</main>'); await view.getByText('Any morning.').waitFor(); await disk(D + 'style.css', css + '\nh1{color:rgb(1, 2, 3)}');
-await until('the style', async () => await view.locator('h1').evaluate(n => getComputedStyle(n).color) === 'rgb(1, 2, 3)');
+await until('the style', async () => await view.locator('h1').evaluate(n => getComputedStyle(n).color).catch(() => '') === 'rgb(1, 2, 3)');      // the view is replaced as files change
 await view.getByText('Not saved yet').first().waitFor(); await bar.getByText(/what your tool changed/).waitFor();
 assert.ok((await disk(I)).includes(one), 'the tool’s file is not touched while it works'); assert.equal(await page.evaluate(() => document.querySelector('iframe[name=ed-canvas]').contentWindow.document.documentElement.classList.contains('ed-on')), false, 'editing waits');
 await disk(D + 'photo.jpg', 'x'); await disk(D + 'editor.js', 'alert(1)'); await disk('notes.sh', 'x'); await agent.getByText(/Not taken along: .*(photo\.jpg|editor\.js|notes\.sh)/).waitFor(); await shot('3-changed'); say('changes show at once');
 
 await btn('Discard').click(); await ready(); await same(I, local('index.html')); await same(D + 'style.css', css); assert.match(await disk('.handpress/replaced/' + I), /Made in Linux/); assert.equal(await disk(D + 'photo.jpg'), 'x', 'what is not the site’s stays'); assert.equal(saves(), start); say('discard puts the files back');
 
-const type = async (loc, t) => { await loc.click(); await page.keyboard.press('Meta+a'); await page.keyboard.type(t); };
+const type = async (loc, t) => { await loc.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type(t); };
 await type(f.locator('h1'), 'Typed here'); await until('my edit in Linux', async () => (await disk(I)).includes('Typed here'));
 await swap(I, '</main>', one + '</main>'); await view.getByText('Any morning.').waitFor(); await view.getByRole('heading', { name: 'Typed here' }).waitFor();
 await btn('Save').click(); await until('the commit', () => saves() === start + 1); assert.ok(local('index.html').includes('Typed here')); assert.match(local('index.html'), /<h2 data-e="t\d+">Visit us/); await same(I, local('index.html')); assert.ok(!fs.existsSync(SITE + 'photo.jpg'));

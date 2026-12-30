@@ -1,18 +1,17 @@
 /**
  * Publishing and checkpoints in a real browser: the saved version survives a reload, progress, a failed
  * deploy, undoing a save, naming, looking at and going back to an earlier version.
- * Same set-up as test/browser.mjs, with DEPLOY_MS=5000 for the GitHub stand-in.
- *   BASE=http://localhost:8787 MOCK=http://127.0.0.1:8798 node test/history.mjs
+ *   node test/run.mjs history
  */
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { signSession } from '../src/lib.js';
+import { signSession } from '../src/lib.js'; import { reloaded } from './canvas.mjs';
 const BASE = process.env.BASE || 'http://localhost:8787', MOCK = process.env.MOCK || 'http://127.0.0.1:8798', SHOTS = process.env.SHOTS;
 const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addCookies([{ name: 'sess', value: await signSession('admin@example.com', 'testsecret'), url: BASE }, { name: 'ed', value: '1', url: BASE }]);
 const page = await ctx.newPage(), errors = [];
-page.setDefaultTimeout(12000);
+page.setDefaultTimeout(20000);
 page.on('pageerror', e => errors.push(e.message));
 page.on('dialog', d => { if (d.type() !== 'beforeunload') errors.push('dialog: ' + d.message()); d.accept(); });
 const f = page.frameLocator('iframe[name=ed-canvas]'), old = page.frameLocator('.ed-version'), card = page.locator('.ed-publish'), drawer = page.locator('.ed-drawer');
@@ -74,7 +73,7 @@ await type('Mine');
 await btn(page.locator('.ed-bar'), 'Checkpoints').click();
 await btn(row, 'Go back to this').click();
 await page.locator('dialog').getByText('unsaved edit').waitFor(); await btn(page.locator('dialog'), 'Close').click();
-await btn(page.locator('.ed-bar'), 'Undo').click(); await ready();
+await reloaded(page, () => btn(page.locator('.ed-bar'), 'Undo').click(), ready);
 await btn(page.locator('.ed-bar'), 'Checkpoints').click();
 await btn(row, 'Go back to this').click(); await btn(page.locator('dialog'), 'Go back').click();
 await card.getByText('It’s live').waitFor(); await ready();

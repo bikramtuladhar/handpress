@@ -1,10 +1,10 @@
 /**
  * The right-click menu in a real browser: style a block, style selected words, copy a style, phones only, save.
- * Same set-up as test/browser.mjs.   BASE=http://localhost:8787 node test/menu.mjs
+ *   node test/run.mjs menu
  */
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { signSession } from '../src/lib.js';
+import { signSession } from '../src/lib.js'; import { reloaded } from './canvas.mjs';
 const BASE = process.env.BASE || 'http://localhost:8787', SHOTS = process.env.SHOTS;
 const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -95,7 +95,7 @@ assert.equal(await css(h1, 'text-align'), 'center');
 console.log('box, picture, phones only ok');
 
 // undo, then save, and it is all in the file
-await page.locator('.ed-bar button', { hasText: 'Undo' }).click(); await ready(); await page.locator('.ed-bar button', { hasText: 'Redo' }).click(); await ready();
+for (const t of ['Undo', 'Redo']) await reloaded(page, () => page.locator('.ed-bar button', { hasText: t }).click(), ready);
 await page.locator('.ed-bar button', { hasText: /^Save/ }).click();
 await page.waitForFunction(() => [...document.querySelectorAll('.ed-bar button')].some(b => b.textContent === 'Save'), null, { timeout: 15000 });
 const html = (await (await ctx.request.get(BASE + '/api/file?path=index.html')).json()).content;

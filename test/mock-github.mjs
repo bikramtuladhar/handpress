@@ -2,11 +2,12 @@
  * A stand-in for the GitHub API, for tests only: the "repository" is a directory on disk, and a
  * commit writes the files into it. Run it with SITE_ROOT pointing at the example site, and point the
  * Worker at it with GITHUB_API=http://127.0.0.1:8798 in .dev.vars.
+ * MOCK_PORT: another port than 8798.
  * DEPLOY_MS: how long a commit takes to reach the disk (the "live site"), with a deploy to watch
  * meanwhile. POST /mock/fail makes the next deploy fail.
  */
 import http from 'node:http'; import fs from 'node:fs'; import crypto from 'node:crypto';
-const ROOT = process.env.SITE_ROOT, SLOW = +process.env.DEPLOY_MS || 0;
+const PORT = +process.env.MOCK_PORT || 8798, ROOT = process.env.SITE_ROOT, SLOW = +process.env.DEPLOY_MS || 0;
 const hash = (type, buf) => crypto.createHash('sha1').update(type).update(buf).digest('hex');
 const blobs = {}, trees = {}, commits = {}, tags = [], runs = [], served = new Map();
 let head, failNext = false, at = Date.now();
@@ -74,4 +75,4 @@ http.createServer(async (req, res) => {
     return send(200, { object: { sha: head } });
   }
   send(404, { message: 'mock: unknown ' + p });
-}).listen(8798, () => console.log('mock on 8798'));
+}).listen(PORT, '127.0.0.1', () => console.log('mock on ' + PORT));

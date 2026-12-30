@@ -1,11 +1,12 @@
 /**
  * Pages that are not published yet, in a real browser: a new page is a draft until Save, a draft can wait
- * while other edits go out, and the tool's version can be taken over and changed by hand. Set-up as in browser.mjs.
+ * while other edits go out, and the tool's version can be taken over and changed by hand.
+ *   node test/run.mjs drafts
  */
 import { helper, disk as diskOf } from './linux.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { signSession } from '../src/lib.js';
+import { signSession } from '../src/lib.js'; import { reloaded } from './canvas.mjs';
 const BASE = process.env.BASE, SITE = process.env.SITE_ROOT, LOG = process.env.MOCK_LOG, SHOTS = process.env.SHOTS;
 const saves = () => (fs.readFileSync(LOG, 'utf8').match(/^COMMIT /gm) || []).length, on = f => fs.existsSync(SITE + f), read = f => fs.readFileSync(SITE + f, 'utf8');
 const browser = await chromium.launch({ channel: 'chrome' }), ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
@@ -15,7 +16,7 @@ page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => { if (
 const f = page.frameLocator('iframe[name=ed-canvas]'), bar = page.locator('.ed-bar'), left = page.locator('.ed-left'), box = page.locator('.ed-modal');
 const at = p => page.waitForFunction(p => { const w = document.querySelector('iframe[name=ed-canvas]')?.contentWindow; return w?.document.documentElement?.classList.contains('ed-on') && (w.location.pathname + w.location.search) === p; }, p, { timeout: 20000 });
 const shot = n => SHOTS && page.screenshot({ path: `${SHOTS}/draft-${n}.png` });
-const type = async (loc, t) => { await loc.click(); await page.keyboard.press('Meta+a'); await page.keyboard.type(t); };
+const type = async (loc, t) => { await loc.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type(t); };
 const save = () => bar.getByRole('button', { name: /^Save \(/ }).click();
 const make = async (name, copy) => { await left.getByRole('tab', { name: 'Pages' }).click(); await left.getByRole('button', { name: '+ New page' }).click(); await box.locator('input').fill(name); if (copy) await box.locator('select').selectOption('copy'); await box.getByRole('button', { name: 'Make a draft' }).click(); };
 const D = n => `/api/draft?page=${n}.html`, status = re => page.locator('.ed-status', { hasText: re }).waitFor();
@@ -27,8 +28,8 @@ await status(/Draft: only you see this page/);
 await type(f.locator('h1'), 'On tour'); await f.locator('footer').click({ position: { x: 2, y: 2 } });
 assert.equal(await f.locator('link[rel=stylesheet]').evaluateAll(n => n.every(l => l.sheet)), true, 'its styles load');
 await page.reload(); await at(D('tour')); assert.equal(await f.locator('h1').innerText(), 'On tour', 'kept over a reload');
-await bar.getByRole('button', { name: 'Undo', exact: true }).click(); await page.waitForTimeout(400); await at(D('tour')); assert.notEqual(await f.locator('h1').innerText(), 'On tour');
-await bar.getByRole('button', { name: 'Redo', exact: true }).click(); await page.waitForTimeout(400); await at(D('tour')); assert.equal(await f.locator('h1').innerText(), 'On tour');
+await reloaded(page, () => bar.getByRole('button', { name: 'Undo', exact: true }).click(), () => at(D('tour'))); assert.notEqual(await f.locator('h1').innerText(), 'On tour');
+await reloaded(page, () => bar.getByRole('button', { name: 'Redo', exact: true }).click(), () => at(D('tour'))); assert.equal(await f.locator('h1').innerText(), 'On tour');
 await left.getByRole('tab', { name: 'Pages' }).click(); await left.getByText('draft', { exact: true }).waitFor(); await shot('page');
 assert.equal(saves(), start); assert.equal(on('tour.html'), false); assert.equal((await page.request.get(BASE + '/tour')).status(), 404, 'visitors do not see it');
 console.log('new page is a draft ok');

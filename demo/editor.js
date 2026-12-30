@@ -1781,7 +1781,7 @@
   }
   function openGuide() {
     var tips = guideTips();
-    var d = drawer('Guide', (tips.length ? [h('h3', { textContent: 'On this page' }), h('ul', { className: 'ed-guide' }, tips)] : []).concat(guideParts().map(function (g, i) {
+    var d = drawer('Guide', (tips.length ? [h('h3', { textContent: 'On this page' }), h('ul', { className: 'ed-guide' }, tips)] : []).concat(guideParts().filter(Boolean).map(function (g, i) {
       return h('details', { className: 'ed-group-d', open: i < 2 }, [h('summary', { textContent: g[0] }), h('ul', { className: 'ed-guide' }, g[1].filter(Boolean).map(function (t) { return h('li', { textContent: t }); })),
         g[2] && h('p', { className: 'ed-ai-run' }, g[2].filter(Boolean).map(function (b) { return tool(b[0], b[0], function () { d.remove(); b[1](); }); }))]);
     })));

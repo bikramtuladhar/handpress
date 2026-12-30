@@ -16,3 +16,16 @@ jobs:
           npm run keys
           npm run demo:build
           git diff --exit-code
+  browser:
+    runs-on: ubuntu-latest          # it has Chrome
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci
+      - run: npm run test:browsers
+        env: { SHOTS: shots }
+      - uses: actions/upload-artifact@v4
+        if: always()                # what the tests saw, for whoever reviews
+        with: { name: screenshots, path: shots, if-no-files-found: ignore }
