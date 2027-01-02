@@ -225,8 +225,8 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
 // opencode in the Agent: opens without an account, never offers its free models, goes on only with a session that is there
 {
   const { makeTools } = await import('./src/agent/tools.js');
-  const have = { account: false, session: false }, asked = [];
-  const run = async (cmd, args) => { asked.push(args[1]); return { exitCode: (/auth\.json/.test(args[1]) ? have.account : /ses_/.test(args[1]) && have.session) ? 0 : 1 }; };
+  const have = { account: false, go: false, session: false }, asked = [];
+  const run = async (cmd, args) => { asked.push(args[1]); return { exitCode: (/"opencode-go".*auth\.json/.test(args[1]) ? have.go : /auth\.json/.test(args[1]) ? have.account : /ses_/.test(args[1]) && have.session) ? 0 : 1 }; };
   const t = makeTools({ conf: { test: null }, run }).opencode, conf = v => JSON.parse(v.OPENCODE_CONFIG_CONTENT);
   assert.ok(t.open); await t.prepare();
   assert.deepEqual(conf(t.vars).disabled_providers, ['opencode']); assert.equal(conf(t.vars).enabled_providers, undefined);
@@ -236,6 +236,13 @@ for (const f of fs.globSync('example/site/*.html').filter(f => !f.endsWith('admi
   assert.equal(conf(t.vars).disabled_providers, undefined);
   const off = conf(t.vars).provider.opencode.blacklist; assert.equal(off.length, 12); assert.ok(off.includes('big-pickle') && off.filter(m => m !== 'big-pickle').every(m => m.endsWith('-free')));
   assert.deepEqual(await t.start(), ['--continue']);
+  // OpenCode Go: its own free models are left out, too, and it is named only when it is connected
+  const go = v => conf(v).provider['opencode-go'], goFree = ['beam-free', 'hy4-flash-free', 'iceman-contributor-free', 'longcat-2.5-free'];
+  assert.equal(go(t.vars), undefined); assert.equal(go(t.loginVars), undefined);
+  have.go = true; await t.prepare();
+  assert.deepEqual(go(t.vars).blacklist, goFree); assert.equal(conf(t.vars).provider.opencode.blacklist.length, 12);
+  have.account = false; await t.prepare();
+  assert.deepEqual(go(t.vars).blacklist, goFree); assert.deepEqual(conf(t.vars).disabled_providers, ['opencode']); assert.equal(conf(t.vars).provider.opencode, undefined);
 }
 
 { // connect, in the words of agent
