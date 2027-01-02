@@ -82,19 +82,24 @@ daemon_updates = false
   // opencode opens at once, and the owner connects a provider there with /connect and their own key. The free models of
   // opencode itself are not for apps to offer: without an opencode account that provider is off (it would offer them to
   // anyone), and with one they are left out. FREE is what "opencode models" lists without an account, for this version.
+  // OpenCode Go is a provider of its own, with free models of its own: GO_FREE, from the same version's model list. They are
+  // named only when Go is connected, because naming a provider here switches it on.
   const FREE = ['beam-free', 'big-pickle', 'deepseek-v4.1-flash-free', 'flint-40b-free', 'glm-5.3-flash-free', 'hy4-flash-free', 'iceman-free', 'inkling-2-small-free', 'longcat-2.5-free', 'mimo-v2.6-flash-free', 'nemotron-3.5-lightning-free', 'nemotron-3.5-super-vl-free'];
+  const GO_FREE = ['beam-free', 'hy4-flash-free', 'iceman-contributor-free', 'longcat-2.5-free'];
   const opencode = {
     id: 'opencode', name: 'opencode', plan: 'Your own opencode account, or your key for another provider', size: 78, slow: 'It usually takes about a minute here.',
     version: '1.19.6', bytes: 77882144, url: v => `${NPM}opencode-linux-arm64-musl/-/opencode-linux-arm64-musl-${v}.tgz`,
     strip: 2, main: 'opencode', take: { 'package/bin/opencode': 'd906a85a0c0a9a99b4f9c486b32f23137d2e2472bb02530b8560d00b2c873fe9' }, libs: ['/libgcc.apk', '/libstdc++.apk'],
     legal: 'https://opencode.ai/legal/terms-of-service',
-    env: (t, account) => ({ PATH: `${bin(t)}:/usr/bin:/bin`, LD_LIBRARY_PATH: `${bin(t)}/usr/lib`, HOME, LANG: 'C.UTF-8', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1',
+    env: (t, account, go) => ({ PATH: `${bin(t)}:/usr/bin:/bin`, LD_LIBRARY_PATH: `${bin(t)}/usr/lib`, HOME, LANG: 'C.UTF-8', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1',
       OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: 'disabled', autoupdate: false, permission: { edit: 'allow', bash: 'ask', webfetch: 'deny', websearch: 'deny', external_directory: 'deny' },
         ...(pretend ? { enabled_providers: ['pretend'], model: 'pretend/pretend', provider: { pretend: { npm: '@ai-sdk/openai-compatible', options: { baseURL: conf.test.api + '/v1', apiKey: 'x' }, models: { pretend: { name: 'Pretend' } } } } }
-          : account ? { provider: { opencode: { blacklist: FREE } } } : { disabled_providers: ['opencode'] }) }) }),
+          : { ...(account ? {} : { disabled_providers: ['opencode'] }),
+            provider: { ...(account && { opencode: { blacklist: FREE } }), ...(go && { 'opencode-go': { blacklist: GO_FREE } }) } }) }) }),
     // asking the program itself would take ten seconds
     async signedIn() { return pretend || any(this, 'grep -q \'"opencode"\' "$HOME/.local/share/opencode/auth.json"'); },
-    async prepare() { this.vars = this.env(this, await this.signedIn()); },
+    async hasGo() { return any(this, 'grep -q \'"opencode-go"\' "$HOME/.local/share/opencode/auth.json"'); },
+    async prepare() { this.vars = this.env(this, await this.signedIn(), await this.hasGo()); },
     open: true,                                            // no account needed to open it
     login: ['auth', 'login', '--provider', 'opencode'],
     get loginVars() { return this.env(this, true); },
